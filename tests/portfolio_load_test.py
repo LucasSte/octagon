@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from datetime import date
 
-from replay_test import fake_fetch
 from textual.widgets import Input, RichLog
 
 from octagon.agent.trader_agent import TraderAgent
@@ -45,9 +44,8 @@ class PortfolioLoadTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def simulate(self, day):
-        return self.agent.set_environment(
-            replay_environment(ReplayConfig(day=day), fetch=fake_fetch)
-        )
+        # No prices are fetched in these tests, so the default (Yahoo) data source is never used.
+        return self.agent.set_environment(replay_environment(ReplayConfig(day=day)))
 
     def test_load_simulated_while_live_is_used_by_next_simulation(self):
         write_portfolio(SIMULATED_PORTFOLIO_FILE, 5000.0, ["AAPL"])
@@ -119,9 +117,10 @@ class DashboardLoadTest(unittest.IsolatedAsyncioTestCase):
         await pilot.pause()
 
     def log_text(self, app):
-        return "\n".join(
-            line.text for line in app.query_one("#bottom_left", RichLog).lines
-        )
+        # The log wraps long lines at the panel's width, which varies between terminals, so
+        # join the wrapped pieces and collapse whitespace before searching.
+        lines = app.query_one("#bottom_left", RichLog).lines
+        return " ".join(" ".join(line.text for line in lines).split())
 
     async def test_load_commands(self):
         write_portfolio(LIVE_PORTFOLIO_FILE, 4321.0)

@@ -13,7 +13,10 @@ from octagon.simulation.clock import RealClock
 
 
 def log_text(app) -> str:
-    return "\n".join(line.text for line in app.query_one("#bottom_left", RichLog).lines)
+    # The log wraps long lines at the panel's width, which varies between terminals, so
+    # join the wrapped pieces and collapse whitespace before searching.
+    lines = app.query_one("#bottom_left", RichLog).lines
+    return " ".join(" ".join(line.text for line in lines).split())
 
 
 @patch("octagon.dashboard.dashboard.check_replay_day", return_value=(None, None))

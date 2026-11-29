@@ -7,7 +7,7 @@ import pandas as pd
 import yfinance as yf
 
 from octagon.simulation.clock import Clock
-from octagon.simulation.market_data import MarketData
+from octagon.tools.market_data.providers import MarketData
 
 """
 UTILITY FUNCTIONS.

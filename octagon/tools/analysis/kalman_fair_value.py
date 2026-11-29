@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from pykalman import KalmanFilter
 
-from octagon.simulation.market_data import MarketData
+from octagon.tools.market_data.providers import MarketData
 
 
 def fit_local_level_em(price, n_iter: int = 20, em_vars=None):

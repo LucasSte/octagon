@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from hmmlearn.hmm import GaussianHMM
 
-from octagon.simulation.market_data import MarketData
+from octagon.tools.market_data.providers import MarketData
 
 
 def fit_hmm(

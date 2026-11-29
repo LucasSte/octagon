@@ -5,11 +5,7 @@ import pandas as pd
 
 from octagon.dashboard.agent_state import AgentState
 from octagon.simulation.clock import MARKET_TZ, Clock, RealClock, SimulatedClock
-from octagon.simulation.market_data import (
-    MarketData,
-    ReplayMarketData,
-    YahooMarketData,
-)
+from octagon.tools.market_data.providers import ReplayMarketData
 from octagon.tools.utilities.time_management import Memory
 
 # Yahoo keeps 1-minute bars for about this long; older days use coarser bars.
@@ -48,15 +44,16 @@ def session_bounds(config: ReplayConfig) -> tuple[datetime, datetime]:
 @dataclass(frozen=True)
 class TradingEnvironment:
     """
-    Everything that differs between live trading and a simulation. The agent builds its tools and
-    portfolio from one of these, injecting the clock, market data and memory into them.
+    Everything that differs between live trading and a simulation. The agent injects the clock and
+    memory into its tools, and switches its MarketDataTools to match (see `switch_market_data`).
     """
 
     clock: Clock
-    market_data: MarketData
     memory: Memory
     portfolio_file: str
     replay: ReplayConfig | None = None
+    # Optional raw data source for the simulation's market data (defaults to Yahoo).
+    data_source: object = None
 
     @property
     def is_simulation(self) -> bool:
@@ -67,6 +64,15 @@ class TradingEnvironment:
         """WORKING when trading live, SIMULATING when replaying a past day."""
         return AgentState.SIMULATING if self.is_simulation else AgentState.WORKING
 
+    def switch_market_data(self, market_data):
+        """Switch `market_data` (a MarketDataTools) to real trading or to this simulation."""
+        if self.is_simulation:
+            market_data.switch_to_simulation(
+                self.clock, self.replay.slippage_bps, self.data_source
+            )
+        else:
+            market_data.switch_to_live(self.clock)
+
 
 def live_environment(
     memory_file: str = "memory.json", portfolio_file: str = "portfolio.json"
@@ -75,7 +81,6 @@ def live_environment(
     clock = RealClock()
     return TradingEnvironment(
         clock=clock,
-        market_data=YahooMarketData(),
         memory=Memory(memory_file, clock),
         portfolio_file=portfolio_file,
     )
@@ -88,7 +93,7 @@ def replay_environment(config: ReplayConfig, fetch=None) -> TradingEnvironment:
     Memory entries written on or after the simulated day are deleted from the memory file, since
     they would tell the agent the future.
 
-    :param fetch: Optional raw data source for ReplayMarketData (defaults to Yahoo).
+    :param fetch: Optional raw data source for the replayed market data (defaults to Yahoo).
     """
     start, end = session_bounds(config)
     clock = SimulatedClock(start, end, config.turn_seconds)
@@ -98,10 +103,10 @@ def replay_environment(config: ReplayConfig, fetch=None) -> TradingEnvironment:
     )
     return TradingEnvironment(
         clock=clock,
-        market_data=ReplayMarketData(clock, config.slippage_bps, fetch),
         memory=memory,
         portfolio_file=config.portfolio_file,
         replay=config,
+        data_source=fetch,
     )
 
 

@@ -3,7 +3,7 @@ import statsmodels.api as sm
 from pandas_datareader import data as pdr
 
 from octagon.simulation.clock import Clock
-from octagon.simulation.market_data import MarketData
+from octagon.tools.market_data.providers import MarketData
 
 FACTOR_PUBLICATION_LAG = pd.DateOffset(months=1)
 

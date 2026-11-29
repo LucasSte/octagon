@@ -1,12 +1,12 @@
 import unittest
 
 from octagon.simulation.clock import RealClock
-from octagon.simulation.market_data import YahooMarketData
 from octagon.tools.analysis.fama_french_factor import fama_french_factor
 from octagon.tools.analysis.kalman_fair_value import kalman_fair_value
 from octagon.tools.analysis.markov_chain_regime import markov_chain_regime
 from octagon.tools.analysis.particle_filter import particle_filter_forecast
 from octagon.tools.analysis.stocktwits import stocktwits_sentiments
+from octagon.tools.market_data.providers import YahooMarketData
 from octagon.tools.market_data.yahoo import *
 
 

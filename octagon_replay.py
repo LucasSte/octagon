@@ -134,7 +134,7 @@ def main():
         if trader.replay.day != day:
             # A new simulated clock and data source for the day; the portfolio carries forward.
             trader.set_replay(replace(config, day=day))
-        provider = trader.environment.market_data
+        provider = trader.market_data
         if not provider.has_session(day):
             print(f"=== {day}: market closed, skipping ===")
             continue
@@ -165,7 +165,7 @@ def main():
 
     portfolio = trader.portfolio
     final_value = portfolio.total_value()
-    benchmark_end = trader.environment.market_data.last_price(BENCHMARK)
+    benchmark_end = trader.market_data.last_price(BENCHMARK)
     agent_return = (final_value / starting_value - 1) * 100
     benchmark_return = (benchmark_end / benchmark_start - 1) * 100
 

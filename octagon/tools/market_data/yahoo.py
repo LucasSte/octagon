@@ -1,7 +1,7 @@
 import mplfinance as mpf
 
 from octagon.simulation.clock import Clock
-from octagon.simulation.market_data import MarketData
+from octagon.tools.market_data.providers import MarketData
 from octagon.tools.market_data.yahoo_utils import *
 
 """

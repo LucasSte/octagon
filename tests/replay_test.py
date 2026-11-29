@@ -9,12 +9,6 @@ from octagon.agent.tool_dispatch import ToolDispatch
 from octagon.agent.trader_agent import TraderAgent
 from octagon.dashboard.agent_state import AgentState
 from octagon.simulation.clock import MARKET_TZ, RealClock, SimulatedClock
-from octagon.simulation.market_data import (
-    MarketClosedError,
-    ReplayMarketData,
-    YahooMarketData,
-    period_start,
-)
 from octagon.simulation.replay import (
     REPLAY_UNAVAILABLE_TOOLS,
     ReplayConfig,
@@ -24,8 +18,16 @@ from octagon.simulation.replay import (
     replay_environment,
     trading_days,
 )
+from octagon.tools.analysis.metadata import AnalysisTools
 from octagon.tools.assets.portfolio import Portfolio, Possession, Purchase
 from octagon.tools.market_data import yahoo
+from octagon.tools.market_data.metadata import MarketDataTools
+from octagon.tools.market_data.providers import (
+    MarketClosedError,
+    ReplayMarketData,
+    YahooMarketData,
+    period_start,
+)
 from octagon.tools.utilities.time_management import Memory, wait
 
 TEST_MEMORY = "memory_replay_test.json"
@@ -211,7 +213,8 @@ class ReplayTest(unittest.TestCase):
             REPLAY_UNAVAILABLE_TOOLS <= set(agent.dispatcher.dispatch_dictionary)
         )
         self.assertIsInstance(agent.clock, RealClock)
-        self.assertIsInstance(agent.environment.market_data, YahooMarketData)
+        self.assertIsInstance(agent.market_data.provider, YahooMarketData)
+        self.assertIs(agent.market_data.clock, agent.clock)
         self.assertEqual(agent.environment.memory.path, "memory.json")
 
     def test_dispatcher_updates_tools_for_mode(self):
@@ -221,19 +224,27 @@ class ReplayTest(unittest.TestCase):
             set(dispatcher.dispatch_dictionary), {"buy_item", "get_options_chain"}
         )
 
-        dispatcher.update_for_mode(AgentState.SIMULATING)
+        dispatcher.switch_mode(AgentState.SIMULATING)
         self.assertEqual(set(dispatcher.dispatch_dictionary), {"buy_item"})
         # Tools registered later follow the current mode too.
         dispatcher.register_dispatch({"stocktwits_sentiments": print, "wait": print})
         self.assertEqual(set(dispatcher.dispatch_dictionary), {"buy_item", "wait"})
 
-        dispatcher.update_for_mode(AgentState.WORKING)
+        dispatcher.switch_mode(AgentState.WORKING)
         self.assertEqual(
             set(dispatcher.dispatch_dictionary),
             {"buy_item", "get_options_chain", "stocktwits_sentiments", "wait"},
         )
         with self.assertRaises(ValueError):
-            dispatcher.update_for_mode(AgentState.TALKING)
+            dispatcher.switch_mode(AgentState.TALKING)
+
+        # Registering a name again replaces it, in every mode.
+        dispatcher.switch_mode(AgentState.SIMULATING)
+        dispatcher.register_dispatch({"buy_item": max, "get_options_chain": min})
+        self.assertIs(dispatcher.dispatch_dictionary["buy_item"], max)
+        self.assertNotIn("get_options_chain", dispatcher.dispatch_dictionary)
+        self.assertIs(dispatcher.registered_tools["get_options_chain"], min)
+        self.assertEqual(len(dispatcher.registered_tools), 4)
 
     def test_agent_tools_use_the_injected_environment(self):
         agent = self.make_agent(self.sim_environment(DAY, start_time=dtime(13, 44)))
@@ -280,7 +291,9 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(agent.portfolio.balance, 10000)
         self.assertEqual(agent.portfolio.portfolio_map, {})
         self.assertEqual(agent.portfolio.file_path, "portfolio_replay.json")
-        self.assertIs(agent.portfolio.market_data, agent.environment.market_data)
+        self.assertIs(agent.portfolio.market_data, agent.market_data)
+        self.assertTrue(agent.market_data.is_simulation)
+        self.assertIs(agent.market_data.clock, agent.clock)
         self.assertEqual(agent.clock.now(), at(9, 30))
         agent.portfolio.balance = 9000.0
 
@@ -334,7 +347,6 @@ class ReplayTest(unittest.TestCase):
 
     def test_environments_share_one_clock(self):
         environment = self.sim_environment(DAY)
-        self.assertIs(environment.market_data.clock, environment.clock)
         self.assertIs(environment.memory.clock, environment.clock)
         self.assertEqual(environment.clock.now(), at(9, 30))
         environment.memory.write("note")
@@ -347,6 +359,44 @@ class ReplayTest(unittest.TestCase):
         self.assertIsInstance(live.clock, RealClock)
         self.assertIs(live.memory.clock, live.clock)
         self.assertFalse(live.is_simulation)
+
+    def test_market_data_tools_switch_between_live_and_simulation(self):
+        tools = MarketDataTools()
+        self.assertFalse(tools.is_simulation)
+        self.assertIsInstance(tools.provider, YahooMarketData)
+        self.assertIsInstance(tools.clock, RealClock)
+
+        portfolio = Portfolio(10000.0, {}, tools)
+        analysis = AnalysisTools(tools).dispatch_dictionary()
+        registered = tools.dispatch_dictionary()
+
+        tools.switch_to_simulation(self.clock, slippage_bps=0, fetch=fake_fetch)
+        self.clock.reset(at(10, 0, 30))
+        self.assertTrue(tools.is_simulation)
+        self.assertFalse(tools.is_live)
+        self.assertIs(tools.clock, self.clock)
+        self.assertAlmostEqual(
+            tools.last_price("AAPL"), price_at(pd.Timestamp(at(10, 0)))
+        )
+
+        # Tools registered before the switch, the portfolio and the analysis tools follow it.
+        self.assertIn("2026-11-03 10:00", registered["today_date_time"]())
+        portfolio.buy_item("AAPL", 1)
+        self.assertAlmostEqual(
+            portfolio.balance, 10000.0 - price_at(pd.Timestamp(at(10, 1)))
+        )
+        kalman = analysis["kalman_fair_value"](
+            ticker="AAPL", period="5d", interval="15m", method="level"
+        )
+        self.assertIn("2026-11-03 09:45:00", kalman)
+        self.assertNotIn("2026-11-03 10:00:00", kalman)
+
+        tools.switch_to_live()
+        self.assertFalse(tools.is_simulation)
+        self.assertIsInstance(tools.provider, YahooMarketData)
+        self.assertIsInstance(tools.clock, RealClock)
+        with self.assertRaises(ValueError):
+            tools.has_session(DAY)
 
     def test_minute_requests_are_split_into_short_ranges(self):
         def strict_fetch(ticker, interval, start, end):

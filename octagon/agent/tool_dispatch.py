@@ -16,7 +16,7 @@ UNAVAILABLE_TOOLS: dict[AgentState, set[str]] = {
 
 class ToolDispatch:
     def __init__(self, mode: AgentState = AgentState.WORKING):
-        # Every registered tool, whatever the mode.
+        # Every registered tool, whatever the mode. Registering a name again replaces it.
         self.registered_tools: dict[str, Callable] = {}
         # The tools that can be called in the current mode.
         self.dispatch_dictionary: dict[str, Callable] = {}
@@ -27,12 +27,13 @@ class ToolDispatch:
 
     def register_dispatch(self, new_dispatch: dict):
         self.registered_tools = self.registered_tools | new_dispatch
-        self.update_for_mode(self.mode)
+        self.switch_mode(self.mode)
 
-    def update_for_mode(self, mode: AgentState):
+    def switch_mode(self, mode: AgentState):
         """
-        Rebuild the dispatch dictionary with the registered tools available in `mode`:
-        WORKING (live trading) or SIMULATING (replaying a past day).
+        Switch to `mode`, WORKING (live trading) or SIMULATING (replaying a past day): the dispatch
+        dictionary then holds the registered tools available in that mode. Every tool stays in
+        `registered_tools`, so switching back makes hidden tools available again.
         """
         if mode not in UNAVAILABLE_TOOLS:
             raise ValueError(f"Tools can't be dispatched in the {mode.name} state")
@@ -43,11 +44,6 @@ class ToolDispatch:
             for name, function in self.registered_tools.items()
             if name not in unavailable
         }
-
-    def clear(self):
-        """Forget every registered tool."""
-        self.registered_tools = {}
-        self.dispatch_dictionary = {}
 
     def set_log_callback(self, callback: Callable[[LogType, str], None]):
         self.log_callback = callback

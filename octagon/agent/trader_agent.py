@@ -49,6 +49,10 @@ class TraderAgent:
         self.model_name = model_name
 
         self.environment = environment or live_environment()
+        # The single source of market data, shared by the market data and analysis tools and the
+        # portfolio. Switching it between real trading and simulation switches all of them.
+        self.market_data = MarketDataTools()
+        self.environment.switch_market_data(self.market_data)
         self.portfolio = self._new_portfolio()
 
         self.all_tools = []
@@ -103,30 +107,32 @@ class TraderAgent:
     def _default_tools(self) -> list[ToolDefinition]:
         env = self.environment
         return [
-            AnalysisTools(env.market_data, env.clock),
+            AnalysisTools(self.market_data),
             AssetsTool(),
             self.portfolio,
-            MarketDataTools(env.market_data, env.clock),
+            self.market_data,
             UtilityTools(env.clock, env.memory),
             self.news_tool,
         ]
 
     def _rebuild_tools(self):
-        """Register the tools again, bound to the current environment."""
+        """
+        Register the tools again, bound to the current environment (replacing the previous ones
+        of the same name), and switch the dispatcher to the environment's mode.
+        """
         self.all_tools = []
-        self.dispatcher.clear()
         if self.use_default_tools:
             for tool in self._default_tools():
                 self._add_tool(tool)
         for tool in self.extra_tools:
             self._add_tool(tool)
-        self.dispatcher.update_for_mode(self.environment.mode)
+        self.dispatcher.switch_mode(self.environment.mode)
 
     def _new_portfolio(self, state: dict | None = None) -> Portfolio:
         portfolio = Portfolio(
             INITIAL_BALANCE,
             {},
-            self.environment.market_data,
+            self.market_data,
             self.environment.portfolio_file,
         )
         if state is not None:
@@ -181,6 +187,7 @@ class TraderAgent:
             message = "Switched to live trading with the live portfolio."
 
         self.environment = environment
+        environment.switch_market_data(self.market_data)
         self.portfolio = self._new_portfolio()
         if self.assets_callback is not None:
             self.portfolio.set_interface_callback(self.assets_callback)

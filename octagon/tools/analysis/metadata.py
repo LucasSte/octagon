@@ -1,13 +1,12 @@
 from collections.abc import Callable
 from functools import partial
 
-from octagon.simulation.clock import Clock
-from octagon.simulation.market_data import MarketData
 from octagon.tools.analysis.fama_french_factor import fama_french_factor
 from octagon.tools.analysis.kalman_fair_value import kalman_fair_value
 from octagon.tools.analysis.markov_chain_regime import markov_chain_regime
 from octagon.tools.analysis.particle_filter import particle_filter_forecast
 from octagon.tools.analysis.stocktwits import stocktwits_sentiments
+from octagon.tools.market_data.metadata import MarketDataTools
 from octagon.tools.tool_definition import ToolDefinition
 
 
@@ -16,9 +15,17 @@ class AnalysisTools(ToolDefinition):
     Tools help in asset financial analysis and price prediction.
     """
 
-    def __init__(self, market_data: MarketData, clock: Clock):
+    def __init__(self, market_data: MarketDataTools):
+        """
+        :param market_data: The agent's shared market data tools. Data and time come from it at call
+            time, so these tools follow its switches between real trading and simulation.
+        """
         self.market_data = market_data
-        self.clock = clock
+
+    def fama_french(self, ticker, model, frequency):
+        return fama_french_factor(
+            self.market_data, self.market_data.clock, ticker, model, frequency
+        )
 
     def description(self) -> list[dict]:
         return [
@@ -196,9 +203,7 @@ class AnalysisTools(ToolDefinition):
 
     def dispatch_dictionary(self) -> dict[str, Callable]:
         return {
-            "fama_french_factor": partial(
-                fama_french_factor, self.market_data, self.clock
-            ),
+            "fama_french_factor": self.fama_french,
             "kalman_fair_value": partial(kalman_fair_value, self.market_data),
             "markov_chain_regime": partial(markov_chain_regime, self.market_data),
             "particle_filter_forecast": partial(

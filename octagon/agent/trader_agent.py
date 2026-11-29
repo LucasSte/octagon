@@ -7,6 +7,8 @@ from openai import OpenAI
 from octagon.agent.tool_dispatch import ToolDispatch
 from octagon.dashboard.log_type import LogType
 from octagon.simulation.replay import (
+    LIVE_PORTFOLIO_FILE,
+    SIMULATED_PORTFOLIO_FILE,
     ReplayConfig,
     TradingEnvironment,
     live_environment,
@@ -56,7 +58,7 @@ class TraderAgent:
         self.portfolio = self._new_portfolio()
 
         self.all_tools = []
-        self.dispatcher = ToolDispatch(self.environment.mode)
+        self.dispatcher = ToolDispatch()
         # Tools registered on top of the default ones; kept to rebuild the tool set.
         self.extra_tools: list[ToolDefinition] = []
 
@@ -76,8 +78,11 @@ class TraderAgent:
         self.last_simulated_day = (
             self.environment.replay.day if self.environment.is_simulation else None
         )
+        # Set by `load_portfolio`: the next simulation uses the loaded simulated portfolio.
+        self.use_loaded_simulated_portfolio = False
 
         self._rebuild_tools()
+        self.dispatcher.set_mode(self.environment.mode)
 
     @property
     def clock(self):
@@ -118,7 +123,7 @@ class TraderAgent:
     def _rebuild_tools(self):
         """
         Register the tools again, bound to the current environment (replacing the previous ones
-        of the same name), and switch the dispatcher to the environment's mode.
+        of the same name). The dispatcher's mode is set separately, with `dispatcher.set_mode`.
         """
         self.all_tools = []
         if self.use_default_tools:
@@ -126,7 +131,6 @@ class TraderAgent:
                 self._add_tool(tool)
         for tool in self.extra_tools:
             self._add_tool(tool)
-        self.dispatcher.switch_mode(self.environment.mode)
 
     def _new_portfolio(self, state: dict | None = None) -> Portfolio:
         portfolio = Portfolio(
@@ -138,6 +142,33 @@ class TraderAgent:
         if state is not None:
             portfolio.restore(state)
         return portfolio
+
+    def load_portfolio(self, simulated: bool) -> str:
+        """
+        Load the simulated or the live portfolio from its file, replacing that portfolio. When it
+        isn't the active one, it is kept for the next switch to its mode. A loaded simulated
+        portfolio is used by the next simulation, whatever day it simulates.
+        Must not be called while the agent loop runs. Returns the file loaded; raises
+        FileNotFoundError when there is none.
+        """
+        active = simulated == self.environment.is_simulation
+        if active:
+            path = self.portfolio.file_path
+        else:
+            path = SIMULATED_PORTFOLIO_FILE if simulated else LIVE_PORTFOLIO_FILE
+
+        loaded = Portfolio(INITIAL_BALANCE, {}, self.market_data, path)
+        loaded.load()
+        if active:
+            self.portfolio.restore(loaded.snapshot())
+        elif simulated:
+            self.simulated_portfolio_state = loaded.snapshot()
+        else:
+            self.live_portfolio_state = loaded.snapshot()
+
+        if simulated:
+            self.use_loaded_simulated_portfolio = True
+        return path
 
     def set_replay(self, config: ReplayConfig | None) -> str:
         """Switch to live trading (None) or to simulating the day in `config`."""
@@ -161,13 +192,18 @@ class TraderAgent:
         fresh = Portfolio(INITIAL_BALANCE, {}).snapshot()
         if environment.is_simulation:
             day = environment.replay.day
-            # Holdings from a later day would leak the future, so only carry them forward in time.
+            # Holdings from a later day would leak the future, so only carry them forward in time,
+            # unless the user explicitly loaded a simulated portfolio.
             carried = (
                 self.simulated_portfolio_state is not None
                 and self.last_simulated_day is not None
                 and day > self.last_simulated_day
             )
-            if carried:
+            if self.use_loaded_simulated_portfolio:
+                new_state = self.simulated_portfolio_state
+                message = "Using the loaded simulated portfolio."
+                self.use_loaded_simulated_portfolio = False
+            elif carried:
                 new_state = self.simulated_portfolio_state
                 message = (
                     f"Kept the simulated portfolio from {self.last_simulated_day}."
@@ -279,34 +315,11 @@ class TraderAgent:
 
         consecutive_text_replies = 0
         clock = self.clock
-        close_notified = False
         for i in range(self.rounds + 1):
             if self.iterations_callback is not None and i < self.rounds:
                 self.iterations_callback(i + 1, self.rounds)
 
-            if clock.session_over():
-                if close_notified:
-                    if self.log_callback is not None:
-                        self.log_callback(
-                            LogType.INFO, "Simulated trading session is over."
-                        )
-                    break
-                # Give the agent one last turn to write its memory, like on the last iteration.
-                close_notified = True
-                self.history.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": f"The market closed ({today_date_time(clock)}). Trading is no longer "
-                                "possible. Write a summary of your actions with the write_memory function "
-                                "or call stop so that you maintain a good knowledge for the next round.",
-                            }
-                        ],
-                    }
-                )
-            elif i == self.rounds - 1:
+            if i == self.rounds - 1:
                 new_content = [
                     {
                         "type": "text",

@@ -7,42 +7,41 @@ from octagon.dashboard.log_type import LogType
 from octagon.simulation.replay import REPLAY_UNAVAILABLE_TOOLS
 from octagon.tools.assets.available_assets import available_assets
 
-# Registered tools that cannot be used in each operating mode.
-UNAVAILABLE_TOOLS: dict[AgentState, set[str]] = {
-    AgentState.WORKING: set(),
-    AgentState.SIMULATING: REPLAY_UNAVAILABLE_TOOLS,
-}
-
 
 class ToolDispatch:
-    def __init__(self, mode: AgentState = AgentState.WORKING):
+    def __init__(self):
         # Every registered tool, whatever the mode. Registering a name again replaces it.
         self.registered_tools: dict[str, Callable] = {}
-        # The tools that can be called in the current mode.
+        # The registered tools that can be called in the current mode, as of the last `set_mode`.
         self.dispatch_dictionary: dict[str, Callable] = {}
-        self.mode = mode
+        self.mode = AgentState.LIVE
 
         self.log_callback: Callable[[LogType, str], None] | None = None
         self.tool_status_callback: Callable[[str], None] | None = None
 
     def register_dispatch(self, new_dispatch: dict):
         self.registered_tools = self.registered_tools | new_dispatch
-        self.switch_mode(self.mode)
 
-    def switch_mode(self, mode: AgentState):
+    def set_mode(self, mode: AgentState):
         """
-        Switch to `mode`, WORKING (live trading) or SIMULATING (replaying a past day): the dispatch
-        dictionary then holds the registered tools available in that mode. Every tool stays in
-        `registered_tools`, so switching back makes hidden tools available again.
+        Set the operating mode, LIVE or SIMULATING, and recalculate the dispatch dictionary from
+        the registered tools. Any other mode is ignored.
+
+        Tools registered afterwards can only be called once `set_mode` runs again.
         """
-        if mode not in UNAVAILABLE_TOOLS:
-            raise ValueError(f"Tools can't be dispatched in the {mode.name} state")
+        unavailable_tools = {
+            AgentState.LIVE: set(),
+            # Tools that only return today's real-world data would leak the future.
+            AgentState.SIMULATING: REPLAY_UNAVAILABLE_TOOLS,
+        }
+        if mode not in unavailable_tools:
+            return
+
         self.mode = mode
-        unavailable = UNAVAILABLE_TOOLS[mode]
         self.dispatch_dictionary = {
             name: function
             for name, function in self.registered_tools.items()
-            if name not in unavailable
+            if name not in unavailable_tools[mode]
         }
 
     def set_log_callback(self, callback: Callable[[LogType, str], None]):

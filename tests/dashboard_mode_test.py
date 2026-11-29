@@ -66,6 +66,10 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
                 f"{self.agent.clock.now():%Y-%m-%d %H:%M}", "2026-11-20 10:15"
             )
             self.assertEqual(app.state, AgentState.SIMULATING)
+            self.assertEqual(self.agent.dispatcher.mode, AgentState.SIMULATING)
+            self.assertNotIn(
+                "get_options_chain", self.agent.dispatcher.dispatch_dictionary
+            )
             panel = app.query_one("#top_row_right", Static).content
             self.assertIn("2026-11-20 10:15", str(panel.renderable))
             self.assertTrue(self.loop_started.wait(2))
@@ -89,46 +93,80 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertFalse(self.loop_started.is_set())
 
-    async def test_live_ends_a_running_simulation(self, _check):
+    async def test_start_live_at_startup(self, _check):
+        app = Dashboard(self.agent)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await self.type_line(app, pilot, "start-live")
+            self.assertTrue(self.loop_started.wait(2))
+            self.assertIsNone(self.agent.replay)
+            self.assertEqual(app.state, AgentState.LIVE)
+            self.assertIn("Starting live trading", log_text(app))
+
+            await self.type_line(app, pilot, "stop")
+            self.assertIn("Ending live trading", log_text(app))
+            await self.wait_until(pilot, lambda: not app.agent_lock.locked())
+
+    async def test_stop_ends_the_simulation_then_start_live(self, _check):
         app = Dashboard(self.agent)
         async with app.run_test(size=(160, 50)) as pilot:
             await self.type_line(app, pilot, "simulate")
             await self.type_line(app, pilot, "2026-11-20")
             self.assertTrue(self.loop_started.wait(2))
 
-            await self.type_line(app, pilot, "live")
-            await self.wait_until(pilot, lambda: self.agent.replay is None)
-            self.assertIsInstance(self.agent.clock, RealClock)
-            self.assertEqual(app.state, AgentState.WORKING)
-            self.assertIsNone(app.active_worker)
-            self.assertIn("Switched to live trading", log_text(app))
-
-    async def test_live_after_simulation_stopped(self, _check):
-        app = Dashboard(self.agent)
-        async with app.run_test(size=(160, 50)) as pilot:
+            # Without a stop, neither command starts anything.
+            await self.type_line(app, pilot, "start-live")
+            self.assertIn("Run `stop` before starting live trading", log_text(app))
             await self.type_line(app, pilot, "simulate")
-            await self.type_line(app, pilot, "2026-11-20")
+            self.assertIn("Run `stop` before starting a simulation", log_text(app))
+            self.assertFalse(app.awaiting_simulation_day)
+            self.assertIsNotNone(self.agent.replay)
+
             await self.type_line(app, pilot, "stop")
+            self.assertIn("Ending the simulation of 2026-11-20", log_text(app))
+            await self.wait_until(pilot, lambda: not app.agent_lock.locked())
+            self.assertIn("Agent stopped", log_text(app))
+            # Stopping ends the session; switching happens when the next one starts.
+            self.assertIsNotNone(self.agent.replay)
+
+            self.loop_started.clear()
+            await self.type_line(app, pilot, "start-live")
+            self.assertTrue(self.loop_started.wait(2))
+            self.assertIsNone(self.agent.replay)
+            self.assertIsInstance(self.agent.clock, RealClock)
+            self.assertEqual(app.state, AgentState.LIVE)
+            self.assertEqual(self.agent.dispatcher.mode, AgentState.LIVE)
+            self.assertIn(
+                "get_options_chain", self.agent.dispatcher.dispatch_dictionary
+            )
+            app.stop_work()
             await self.wait_until(pilot, lambda: not app.agent_lock.locked())
 
-            await self.type_line(app, pilot, "live")
-            self.assertIsNone(self.agent.replay)
-            self.assertEqual(app.state, AgentState.WORKING)
-
-    async def test_live_when_already_live(self, _check):
+    async def test_simulate_refused_while_live_trading_runs(self, _check):
         app = Dashboard(self.agent)
         async with app.run_test(size=(160, 50)) as pilot:
-            await self.type_line(app, pilot, "live")
-            self.assertIn("Already trading live", log_text(app))
-
-    async def test_simulate_refused_while_agent_runs(self, _check):
-        app = Dashboard(self.agent)
-        async with app.run_test(size=(160, 50)) as pilot:
-            app.active_worker = object()
+            await self.type_line(app, pilot, "start-live")
+            self.assertTrue(self.loop_started.wait(2))
             await self.type_line(app, pilot, "simulate")
             self.assertFalse(app.awaiting_simulation_day)
-            self.assertIn("Stop the agent", log_text(app))
-            app.active_worker = None
+            self.assertIsNone(self.agent.replay)
+            self.assertIn("Run `stop` before starting a simulation", log_text(app))
+            app.stop_work()
+            await self.wait_until(pilot, lambda: not app.agent_lock.locked())
+
+    async def test_commands_refused_while_agent_is_still_stopping(self, _check):
+        app = Dashboard(self.agent)
+        async with app.run_test(size=(160, 50)) as pilot:
+            app.agent_lock.acquire()
+            await self.type_line(app, pilot, "start-live")
+            self.assertIn("still stopping", log_text(app))
+            self.assertFalse(self.loop_started.is_set())
+            app.agent_lock.release()
+
+    async def test_stop_when_not_running(self, _check):
+        app = Dashboard(self.agent)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await self.type_line(app, pilot, "stop")
+            self.assertIn("The agent is not running", log_text(app))
 
 
 if __name__ == "__main__":

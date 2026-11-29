@@ -175,15 +175,6 @@ class Portfolio(ToolDefinition):
 
         return final_string
 
-    def total_value(self) -> float:
-        """Uninvested balance plus the market value of every holding."""
-        value = self.balance
-        for ticker, possession in self.portfolio_map.items():
-            value += possession.quantity * yahoo.real_time_price(
-                self.market_data, ticker
-            )
-        return value
-
     def print_portfolio(self, callback: Callable[[LogType, str], None]):
         formatted_portfolio = "PORTFOLIO: \n" + self.get_formatted_portfolio() + "\n"
         callback(LogType.INFO, formatted_portfolio)

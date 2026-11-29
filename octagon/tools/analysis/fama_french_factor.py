@@ -5,6 +5,7 @@ from pandas_datareader import data as pdr
 from octagon.simulation.clock import Clock
 from octagon.tools.market_data.providers import MarketData
 
+# Approximate delay before Ken French publishes factor returns; only used in simulations.
 FACTOR_PUBLICATION_LAG = pd.DateOffset(months=1)
 
 
@@ -182,8 +183,10 @@ def fama_french_factor(market_data: MarketData, clock: Clock, ticker, model, fre
         return f"Invalid model: {model}"
 
     factors = fetch_ff_factors(model=model, frequency=frequency, start=fetch_start)
-    # Ken French publishes factor returns with roughly a month of delay.
-    factors = factors[factors.index <= now - FACTOR_PUBLICATION_LAG]
+    if not market_data.is_live:
+        # The factor file is downloaded as it is today, but Ken French publishes factor returns
+        # with roughly a month of delay: drop what wasn't published yet at the simulated time.
+        factors = factors[factors.index <= now - FACTOR_PUBLICATION_LAG]
     stock_returns = fetch_stock_returns(
         market_data, ticker, start=fetch_start, frequency=frequency
     )

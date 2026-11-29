@@ -3,19 +3,12 @@ from collections.abc import Callable
 from octagon.agent.trader_agent import TraderAgent
 from octagon.dashboard.dashboard import Dashboard
 from octagon.dashboard.log_type import LogType
-from octagon.simulation.replay import ReplayConfig, replay_environment
 from octagon.tools.tool_definition import ToolDefinition
 
 
 class OctagonAgent:
     def __init__(
-        self,
-        iterations: int,
-        initial_prompt: str,
-        url,
-        model,
-        default_tools=True,
-        replay: ReplayConfig | None = None,
+        self, iterations: int, initial_prompt: str, url, model, default_tools=True
     ):
         """
         :param iterations: Number of iterations to run the agent for
@@ -23,21 +16,11 @@ class OctagonAgent:
         :param url: URL endpoint to invoke the agent
         :param model: The model that is serving as the LLM
         :param default_tools: Whether to use the TraderAgent default tools
-        :param replay: If set, the agent trades a past day on historical data with a simulated clock
         """
-        environment = replay_environment(replay) if replay is not None else None
         self.inner_agent = TraderAgent(
-            iterations, initial_prompt, url, model, default_tools, environment
+            iterations, initial_prompt, url, model, default_tools
         )
         self.dashboard = None
-
-    @property
-    def clock(self):
-        return self.inner_agent.clock
-
-    def set_replay(self, config: ReplayConfig | None) -> str:
-        """Switch between live trading (None) and simulating a past day."""
-        return self.inner_agent.set_replay(config)
 
     def register_tool(self, tool: ToolDefinition):
         self.inner_agent.register_tool(tool)

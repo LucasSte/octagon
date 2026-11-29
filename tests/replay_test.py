@@ -2,7 +2,10 @@ import os
 import unittest
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 
 from octagon.agent.tool_dispatch import ToolDispatch
@@ -16,8 +19,8 @@ from octagon.simulation.replay import (
     live_environment,
     parse_replay_start,
     replay_environment,
-    trading_days,
 )
+from octagon.tools.analysis import fama_french_factor as ff
 from octagon.tools.analysis.metadata import AnalysisTools
 from octagon.tools.assets.portfolio import Portfolio, Possession, Purchase
 from octagon.tools.market_data import yahoo
@@ -207,6 +210,11 @@ class ReplayTest(unittest.TestCase):
         self.assertIn("buy_item", offered)
 
         agent.set_replay(None)
+        # Switching the environment alone doesn't change which tools can be called...
+        offered = {tool["function"]["name"] for tool in agent.available_tools}
+        self.assertFalse(offered & REPLAY_UNAVAILABLE_TOOLS)
+        # ...setting the dispatcher's mode does (the dashboard does both).
+        agent.dispatcher.set_mode(AgentState.LIVE)
         offered = {tool["function"]["name"] for tool in agent.available_tools}
         self.assertTrue(REPLAY_UNAVAILABLE_TOOLS <= offered)
         self.assertTrue(
@@ -220,27 +228,35 @@ class ReplayTest(unittest.TestCase):
     def test_dispatcher_updates_tools_for_mode(self):
         dispatcher = ToolDispatch()
         dispatcher.register_dispatch({"buy_item": print, "get_options_chain": print})
+        # Registering doesn't make tools callable; set_mode recalculates what is.
+        self.assertEqual(dispatcher.dispatch_dictionary, {})
+        dispatcher.set_mode(AgentState.LIVE)
         self.assertEqual(
             set(dispatcher.dispatch_dictionary), {"buy_item", "get_options_chain"}
         )
 
-        dispatcher.switch_mode(AgentState.SIMULATING)
+        dispatcher.set_mode(AgentState.SIMULATING)
         self.assertEqual(set(dispatcher.dispatch_dictionary), {"buy_item"})
-        # Tools registered later follow the current mode too.
         dispatcher.register_dispatch({"stocktwits_sentiments": print, "wait": print})
+        self.assertEqual(set(dispatcher.dispatch_dictionary), {"buy_item"})
+        dispatcher.set_mode(AgentState.SIMULATING)
         self.assertEqual(set(dispatcher.dispatch_dictionary), {"buy_item", "wait"})
 
-        dispatcher.switch_mode(AgentState.WORKING)
+        dispatcher.set_mode(AgentState.LIVE)
         self.assertEqual(
             set(dispatcher.dispatch_dictionary),
             {"buy_item", "get_options_chain", "stocktwits_sentiments", "wait"},
         )
-        with self.assertRaises(ValueError):
-            dispatcher.switch_mode(AgentState.TALKING)
 
-        # Registering a name again replaces it, in every mode.
-        dispatcher.switch_mode(AgentState.SIMULATING)
+        # Other states are ignored.
+        before = dispatcher.dispatch_dictionary
+        dispatcher.set_mode(AgentState.TALKING)
+        self.assertEqual(dispatcher.mode, AgentState.LIVE)
+        self.assertIs(dispatcher.dispatch_dictionary, before)
+
+        # Registering a name again replaces it once the mode is set again.
         dispatcher.register_dispatch({"buy_item": max, "get_options_chain": min})
+        dispatcher.set_mode(AgentState.SIMULATING)
         self.assertIs(dispatcher.dispatch_dictionary["buy_item"], max)
         self.assertNotIn("get_options_chain", dispatcher.dispatch_dictionary)
         self.assertIs(dispatcher.registered_tools["get_options_chain"], min)
@@ -395,8 +411,35 @@ class ReplayTest(unittest.TestCase):
         self.assertFalse(tools.is_simulation)
         self.assertIsInstance(tools.provider, YahooMarketData)
         self.assertIsInstance(tools.clock, RealClock)
-        with self.assertRaises(ValueError):
-            tools.has_session(DAY)
+
+    def test_factor_publication_lag_only_in_simulation(self):
+        months = pd.date_range("2018-01-31", "2026-10-31", freq="ME")
+        rng = np.random.default_rng(0)
+        factors = pd.DataFrame(
+            rng.normal(0, 0.01, (len(months), 4)),
+            index=months,
+            columns=["Mkt-RF", "SMB", "HML", "RF"],
+        )
+        returns = pd.Series(
+            rng.normal(0, 0.02, len(months)), index=months, name="stock_ret"
+        )
+        clock = SimulatedClock(at(11, 0, day=date(2026, 11, 20)))
+
+        def window_end(is_live):
+            market_data = SimpleNamespace(is_live=is_live)
+            with (
+                patch.object(ff, "fetch_ff_factors", return_value=factors),
+                patch.object(ff, "fetch_stock_returns", return_value=returns),
+            ):
+                result = ff.fama_french_factor(
+                    market_data, clock, "AAPL", "3factor", "monthly"
+                )
+            return result.split("Primary regression window: ")[1].split(" (")[0]
+
+        # Live keeps the latest published month; a simulation drops the month that
+        # wasn't published yet on 2026-11-20.
+        self.assertTrue(window_end(True).endswith("to 2026-10-31"))
+        self.assertTrue(window_end(False).endswith("to 2026-09-30"))
 
     def test_minute_requests_are_split_into_short_ranges(self):
         def strict_fetch(ticker, interval, start, end):
@@ -409,12 +452,6 @@ class ReplayTest(unittest.TestCase):
         df = provider.history("AAPL", period="7d", interval="1m")
         self.assertEqual(len(set(df.index.date)), 7)
         self.assertLessEqual(df.index[-1], pd.Timestamp(at(10, 59)))
-
-    def test_trading_days_skips_weekends(self):
-        days = trading_days(date(2026, 11, 6), 3)
-        self.assertEqual(
-            days, [date(2026, 11, 6), date(2026, 11, 9), date(2026, 11, 10)]
-        )
 
 
 if __name__ == "__main__":

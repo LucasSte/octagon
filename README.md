@@ -37,32 +37,26 @@ Since models do not have infinite context window, you also define in [octagon_tr
 number of iterations the agent runs for. Before finishing, it writes down session summary in `memory.json` 
 and loads it again for the next session.
 
-Use `save` and `load` to save and restore the trading portfolio between sessions, and type `help` for all the
-available commands.
+Use `save` to save the trading portfolio, and `load-real` (live trading) or `load-simulated` (simulations) to restore
+it between sessions. Type `help` for all the available commands.
 
-### Replaying past days
+### Simulating past days
 
-You can also let the agent trade a past day on historical data, as if it were happening live:
-
-```
-python3 octagon_replay.py --date 2026-11-20                  # one day, logs in the terminal
-python3 octagon_replay.py --date 2026-11-16 --days 5         # a week, with a summary against SPY
-python3 octagon_replay.py --date 2026-11-20 --dashboard      # one day in the dashboard
-```
-
-From the dashboard of `octagon_trade.py`, the `simulate` command asks for a past day (`YYYY-MM-DD`, optionally
-followed by a start time `HH:MM`) and runs the agent on it, and `live` ends the simulation and goes back to live trading.
+You can also let the agent trade a past day on historical data, as if it were happening live. In the dashboard, the
+`simulate` command asks for a past day (`YYYY-MM-DD`, optionally followed by a start time `HH:MM`) and runs the agent
+on it, and `start-live` runs it on live data. `stop` ends either one, and must be run before starting the other.
 Live and simulated portfolios are kept apart.
 
-The agent sees a simulated clock that starts at 09:30 New York time. Every tool only returns data that existed
-at that time, `wait` moves the clock forward, and each model response costs the real time the model took to answer
-(or a fixed `--turn-seconds`). Orders fill at the next minute's open, plus optional `--slippage-bps`, and are refused
-outside trading hours. The day ends at the 16:00 close.
+The agent sees a simulated clock that starts at 09:30 New York time by default. Every tool only returns data that
+existed at that time, `wait` moves the clock forward, and each model response costs the real time the model took to
+answer. Orders fill at the next minute's open and are refused outside trading hours. The day ends at the 16:00 close.
 
 Tools that only expose today's data (news, StockTwits, options, analyst ratings and company info) are not offered
-during a replay. Yahoo keeps 1-minute bars for about 30 days, so older days use coarser bars. Prefer days after
-your model's training cutoff, so it cannot simply remember what happened. Replays write to `memory_replay_<date>.json`
-and `portfolio_replay_<date>.json`, which are cleared at the start of each run unless you pass `--resume`.
+during a simulation. Yahoo keeps 1-minute bars for about 30 days, so older days use coarser bars. Prefer days after
+your model's training cutoff, so it cannot simply remember what happened. Simulations keep their memory in
+`memory_replay.json` (entries from the simulated day onwards are dropped when a day is picked), and `save` and
+`load-simulated` use `portfolio_replay.json`. A simulated portfolio loaded with `load-simulated` is used by the next
+simulation, whatever day it simulates.
 
 ### Adding new tools
 

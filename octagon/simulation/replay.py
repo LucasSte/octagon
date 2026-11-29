@@ -1,12 +1,14 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time
 
-import pandas as pd
-
 from octagon.dashboard.agent_state import AgentState
 from octagon.simulation.clock import MARKET_TZ, Clock, RealClock, SimulatedClock
 from octagon.tools.market_data.providers import ReplayMarketData
 from octagon.tools.utilities.time_management import Memory
+
+# Where `save` and `load` keep the live and simulated portfolios.
+LIVE_PORTFOLIO_FILE = "portfolio.json"
+SIMULATED_PORTFOLIO_FILE = "portfolio_replay.json"
 
 # Yahoo keeps 1-minute bars for about this long; older days use coarser bars.
 MINUTE_DATA_DAYS = 29
@@ -32,7 +34,7 @@ class ReplayConfig:
     turn_seconds: float | None = None
     slippage_bps: float = 0.0
     memory_file: str = "memory_replay.json"
-    portfolio_file: str = "portfolio_replay.json"
+    portfolio_file: str = SIMULATED_PORTFOLIO_FILE
 
 
 def session_bounds(config: ReplayConfig) -> tuple[datetime, datetime]:
@@ -61,8 +63,8 @@ class TradingEnvironment:
 
     @property
     def mode(self) -> AgentState:
-        """WORKING when trading live, SIMULATING when replaying a past day."""
-        return AgentState.SIMULATING if self.is_simulation else AgentState.WORKING
+        """LIVE when trading live, SIMULATING when replaying a past day."""
+        return AgentState.SIMULATING if self.is_simulation else AgentState.LIVE
 
     def switch_market_data(self, market_data):
         """Switch `market_data` (a MarketDataTools) to real trading or to this simulation."""
@@ -75,7 +77,7 @@ class TradingEnvironment:
 
 
 def live_environment(
-    memory_file: str = "memory.json", portfolio_file: str = "portfolio.json"
+    memory_file: str = "memory.json", portfolio_file: str = LIVE_PORTFOLIO_FILE
 ) -> TradingEnvironment:
     """Wall clock and live Yahoo data."""
     clock = RealClock()
@@ -140,8 +142,3 @@ def check_replay_day(day: date, today: date) -> tuple[str | None, str | None]:
             "for prices and fills."
         )
     return None, None
-
-
-def trading_days(first: date, count: int) -> list[date]:
-    """Weekdays starting at `first`. Exchange holidays are skipped later, when no data is found."""
-    return [d.date() for d in pd.bdate_range(start=first, periods=count)]

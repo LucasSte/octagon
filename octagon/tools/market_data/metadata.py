@@ -70,12 +70,6 @@ class MarketDataTools(ToolDefinition, MarketData):
     def financial_statements(self, ticker):
         return self.provider.financial_statements(ticker)
 
-    def has_session(self, day) -> bool:
-        """Whether the exchange traded on `day`. Only available while simulating."""
-        if not self.is_simulation:
-            raise ValueError("has_session is only available in a simulation")
-        return self.provider.has_session(day)
-
     # ---------- tools ----------
 
     def current_date_time(self):

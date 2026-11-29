@@ -6,12 +6,12 @@ from openai import OpenAI
 
 from octagon.agent.tool_dispatch import ToolDispatch
 from octagon.dashboard.log_type import LogType
-from octagon.simulation.clock import get_clock
 from octagon.simulation.replay import (
     REPLAY_UNAVAILABLE_TOOLS,
     ReplayConfig,
-    disable_replay,
-    enable_replay,
+    TradingEnvironment,
+    live_environment,
+    replay_environment,
 )
 from octagon.tools.analysis.metadata import AnalysisTools
 from octagon.tools.analysis.news_analysis import NewsHeadlines
@@ -37,8 +37,11 @@ class TraderAgent:
         llm_url: str,
         model_name: str,
         default_tools,
-        replay: ReplayConfig | None = None,
+        environment: TradingEnvironment | None = None,
     ):
+        """
+        :param environment: Clock, market data and memory the tools use. Defaults to live trading.
+        """
         self.initial_rounds = rounds
         self.rounds = rounds
         self.initial_prompt = initial_prompt
@@ -46,27 +49,40 @@ class TraderAgent:
         self.client = OpenAI(base_url=llm_url, api_key=api_key)
         self.model_name = model_name
 
-        self.portfolio = Portfolio(INITIAL_BALANCE, {})
+        self.environment = environment or live_environment()
+        self.portfolio = self._new_portfolio()
 
         self.all_tools = []
         self.dispatcher = ToolDispatch()
+        # Tools registered on top of the default ones; kept to rebuild the tool set.
+        self.extra_tools: list[ToolDefinition] = []
 
         self.log_callback: Callable[[LogType, str], None] | None = None
         self.iterations_callback: Callable[[int, int], None] | None = None
+        self.assets_callback: Callable[[str, float], None] | None = None
 
         self.history = []
         self.use_default_tools = default_tools
         self.news_tool = None
         if self.use_default_tools:
-            self.register_default_tools()
+            self.news_tool = NewsHeadlines(self.client, self.model_name)
 
-        # Simulation (replay) state. Live and simulated portfolios are kept apart.
-        self.replay: ReplayConfig | None = None
-        self.live_portfolio = None
-        self.simulated_portfolio = None
-        self.last_simulated_day = None
-        if replay is not None:
-            self.set_replay(replay)
+        # Live and simulated portfolios are kept apart when switching environments.
+        self.live_portfolio_state = None
+        self.simulated_portfolio_state = None
+        self.last_simulated_day = (
+            self.environment.replay.day if self.environment.is_simulation else None
+        )
+
+        self._rebuild_tools()
+
+    @property
+    def clock(self):
+        return self.environment.clock
+
+    @property
+    def replay(self) -> ReplayConfig | None:
+        return self.environment.replay
 
     @property
     def available_tools(self) -> list[dict]:
@@ -78,62 +94,102 @@ class TraderAgent:
         ]
 
     def register_tool(self, tool: ToolDefinition):
+        self.extra_tools.append(tool)
+        self._add_tool(tool)
+
+    def _add_tool(self, tool: ToolDefinition):
         self.all_tools += tool.description()
         self.dispatcher.register_dispatch(tool.dispatch_dictionary())
 
-    def register_default_tools(self):
-        self.news_tool = NewsHeadlines(self.client, self.model_name)
-        self.register_tool(AnalysisTools())
-        self.register_tool(AssetsTool())
-        self.register_tool(self.portfolio)
-        self.register_tool(MarketDataTools())
-        self.register_tool(UtilityTools())
-        self.register_tool(self.news_tool)
+    def _default_tools(self) -> list[ToolDefinition]:
+        env = self.environment
+        return [
+            AnalysisTools(env.market_data, env.clock),
+            AssetsTool(),
+            self.portfolio,
+            MarketDataTools(env.market_data, env.clock),
+            UtilityTools(env.clock, env.memory),
+            self.news_tool,
+        ]
+
+    def _rebuild_tools(self):
+        """Register the tools again, bound to the current environment."""
+        self.all_tools = []
+        self.dispatcher.dispatch_dictionary = {}
+        if self.use_default_tools:
+            for tool in self._default_tools():
+                self._add_tool(tool)
+        for tool in self.extra_tools:
+            self._add_tool(tool)
+        self.dispatcher.excluded_tools = (
+            set(REPLAY_UNAVAILABLE_TOOLS) if self.environment.is_simulation else set()
+        )
+
+    def _new_portfolio(self, state: dict | None = None) -> Portfolio:
+        portfolio = Portfolio(
+            INITIAL_BALANCE,
+            {},
+            self.environment.market_data,
+            self.environment.portfolio_file,
+        )
+        if state is not None:
+            portfolio.restore(state)
+        return portfolio
 
     def set_replay(self, config: ReplayConfig | None) -> str:
-        """
-        Switch between live trading (config None) and simulating a past day on historical data.
-        Must not be called while the agent loop runs. Returns a message describing the switch.
-        """
+        """Switch to live trading (None) or to simulating the day in `config`."""
         if config is None:
-            if self.replay is None:
+            if not self.environment.is_simulation:
                 return "Already in live mode."
-            self.simulated_portfolio = self.portfolio.snapshot()
-            disable_replay()
-            self.portfolio.restore(self.live_portfolio)
-            self.portfolio.file_path = "portfolio.json"
-            self.dispatcher.excluded_tools = set()
-            self.replay = None
-            return "Switched to live trading with the live portfolio."
+            return self.set_environment(live_environment())
+        return self.set_environment(replay_environment(config))
 
-        if self.replay is None:
-            self.live_portfolio = self.portfolio.snapshot()
+    def set_environment(self, environment: TradingEnvironment) -> str:
+        """
+        Switch the clock, market data and memory the agent and its tools use. Must not be called
+        while the agent loop runs. Returns a message describing the switch.
+        """
+        state = self.portfolio.snapshot()
+        if self.environment.is_simulation:
+            self.simulated_portfolio_state = state
         else:
-            self.simulated_portfolio = self.portfolio.snapshot()
+            self.live_portfolio_state = state
 
-        enable_replay(config)
-        self.dispatcher.excluded_tools = set(REPLAY_UNAVAILABLE_TOOLS)
-        self.portfolio.file_path = config.portfolio_file
-
-        # Holdings from a later day would leak the future, so only carry them forward in time.
-        carried = (
-            self.simulated_portfolio is not None
-            and self.last_simulated_day is not None
-            and config.day > self.last_simulated_day
-        )
-        if carried:
-            self.portfolio.restore(self.simulated_portfolio)
-            message = f"Kept the simulated portfolio from {self.last_simulated_day}."
+        fresh = Portfolio(INITIAL_BALANCE, {}).snapshot()
+        if environment.is_simulation:
+            day = environment.replay.day
+            # Holdings from a later day would leak the future, so only carry them forward in time.
+            carried = (
+                self.simulated_portfolio_state is not None
+                and self.last_simulated_day is not None
+                and day > self.last_simulated_day
+            )
+            if carried:
+                new_state = self.simulated_portfolio_state
+                message = (
+                    f"Kept the simulated portfolio from {self.last_simulated_day}."
+                )
+            else:
+                new_state = fresh
+                message = (
+                    f"Started a new simulated portfolio with ${INITIAL_BALANCE:,}."
+                )
+            message = (
+                f"Simulating {day} from {environment.replay.start_time:%H:%M} "
+                f"New York time. {message}"
+            )
+            self.last_simulated_day = day
         else:
-            self.portfolio.restore(Portfolio(INITIAL_BALANCE, {}).snapshot())
-            message = f"Started a new simulated portfolio with ${INITIAL_BALANCE:,}."
+            new_state = self.live_portfolio_state or fresh
+            message = "Switched to live trading with the live portfolio."
 
-        self.replay = config
-        self.last_simulated_day = config.day
-        return (
-            f"Simulating {config.day} from {config.start_time:%H:%M} New York time. "
-            + message
-        )
+        self.environment = environment
+        self.portfolio = self._new_portfolio()
+        if self.assets_callback is not None:
+            self.portfolio.set_interface_callback(self.assets_callback)
+        self.portfolio.restore(new_state)
+        self._rebuild_tools()
+        return message
 
     def set_tool_status_callback(self, callback: Callable[[str], None]):
         # message
@@ -151,6 +207,7 @@ class TraderAgent:
 
     def set_assets_callback(self, callback: Callable[[str, float], None]):
         # Assets, balance
+        self.assets_callback = callback
         self.portfolio.set_interface_callback(callback)
 
     def set_iterations_callback(self, callback: Callable[[int, int], None]):
@@ -205,7 +262,7 @@ class TraderAgent:
 
     def agent_loop(self, should_stop):
         start_prompt = self.initial_prompt
-        start_prompt += f"\n\n Today's date is {today_date_time()}"
+        start_prompt += f"\n\n Today's date is {today_date_time(self.clock)}"
 
         content = [{"type": "text", "text": start_prompt}]
 
@@ -217,7 +274,7 @@ class TraderAgent:
         )
 
         consecutive_text_replies = 0
-        clock = get_clock()
+        clock = self.clock
         close_notified = False
         for i in range(self.rounds + 1):
             if self.iterations_callback is not None and i < self.rounds:
@@ -238,7 +295,7 @@ class TraderAgent:
                         "content": [
                             {
                                 "type": "text",
-                                "text": f"The market closed ({today_date_time()}). Trading is no longer "
+                                "text": f"The market closed ({today_date_time(clock)}). Trading is no longer "
                                 "possible. Write a summary of your actions with the write_memory function "
                                 "or call stop so that you maintain a good knowledge for the next round.",
                             }

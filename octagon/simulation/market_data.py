@@ -1,7 +1,7 @@
 """
 Market data providers.
 
-Every tool fetches prices through the active provider instead of calling yfinance directly:
+Tools get a provider injected and fetch prices through it instead of calling yfinance directly:
 
 - `YahooMarketData` is the live provider and behaves like the original code.
 - `ReplayMarketData` serves historical data as if the simulated clock's time were "now": it never
@@ -404,15 +404,3 @@ def period_start(now: datetime, period: str) -> pd.Timestamp:
     if unit == "mo":
         return today - pd.DateOffset(months=n)
     return today - pd.DateOffset(years=n)
-
-
-_provider: MarketData = YahooMarketData()
-
-
-def get_market_data() -> MarketData:
-    return _provider
-
-
-def set_market_data(provider: MarketData):
-    global _provider
-    _provider = provider

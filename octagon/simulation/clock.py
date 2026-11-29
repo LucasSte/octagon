@@ -1,5 +1,6 @@
 """
-Clock abstraction so that every tool reads "now" from a single place.
+Clock abstraction. A clock is passed to every tool that needs the time, so they all read "now"
+from the same place.
 
 In live mode the clock is the wall clock. In replay mode it is a simulated clock that only moves
 forward when the agent waits or spends time thinking, which lets the agent trade on historical data
@@ -89,19 +90,3 @@ def _as_market_time(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=MARKET_TZ)
     return value.astimezone(MARKET_TZ)
-
-
-_clock: Clock = RealClock()
-
-
-def get_clock() -> Clock:
-    return _clock
-
-
-def set_clock(clock: Clock):
-    global _clock
-    _clock = clock
-
-
-def now() -> datetime:
-    return _clock.now()

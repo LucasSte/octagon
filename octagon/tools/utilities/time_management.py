@@ -1,24 +1,18 @@
 import json
 import os.path
 
-from octagon.simulation.clock import get_clock
+from octagon.simulation.clock import Clock
 
-MEMORY_FILE = "memory.json"
-
-
-def set_memory_file(path: str):
-    """Use a different memory file, e.g. to keep replay sessions apart from live ones."""
-    global MEMORY_FILE
-    MEMORY_FILE = path
+MAX_MEMORY_ENTRIES = 7
 
 
-def wait(seconds: int):
+def wait(clock: Clock, seconds: int):
     """
     Function simply waits a number of seconds to accompany market movements later
+    :param clock: Clock to wait on (the wall clock, or a simulated one that just moves forward)
     :param seconds: time to wait in seconds
     :return:
     """
-    clock = get_clock()
     clock.sleep(seconds)
 
     if clock.session_over():
@@ -26,55 +20,74 @@ def wait(seconds: int):
     return f"Waited {seconds}"
 
 
-def write_memory(content: str):
+class Memory:
     """
-    Write to memory so that agent can remember what it did the last time.
-    Memory is restricted to seven entries.
+    The agent's memory between sessions, stored as JSON in `path`.
+    Entries are timestamped with `clock`, so simulated sessions record simulated times.
     """
-    raw_memory = read_memory_raw()
 
-    while len(raw_memory) >= 7:
-        raw_memory.pop(0)
+    def __init__(self, path: str, clock: Clock):
+        self.path = path
+        self.clock = clock
 
-    raw_memory.append(
-        {
-            "datetime": int(get_clock().now().timestamp()),
-            "entry": content,
-        }
-    )
+    def write(self, content: str):
+        """
+        Write to memory so that agent can remember what it did the last time.
+        Memory is restricted to seven entries.
+        """
+        raw_memory = self.read_raw()
 
-    with open(MEMORY_FILE, "w") as f:
-        json.dump(raw_memory, f)
+        while len(raw_memory) >= MAX_MEMORY_ENTRIES:
+            raw_memory.pop(0)
 
-    return "Wrote successfully to memory."
+        raw_memory.append(
+            {
+                "datetime": int(self.clock.now().timestamp()),
+                "entry": content,
+            }
+        )
 
+        self._save(raw_memory)
+        return "Wrote successfully to memory."
 
-def discard_memory_from(timestamp: int):
-    """Remove memory entries written at or after `timestamp` (Unix seconds)."""
-    raw_memory = read_memory_raw()
-    kept = [item for item in raw_memory if item["datetime"] < timestamp]
-    if len(kept) != len(raw_memory):
-        with open(MEMORY_FILE, "w") as f:
-            json.dump(kept, f)
+    def stop(self, memory: str):
+        """
+        Stop running the agent at the end of trading day
+        """
+        if memory is not None and len(memory) > 0:
+            self.write(memory)
 
+        return "Stopped!"
 
-def stop(memory: str):
-    """
-    Stop running the agent at the end of trading day
-    """
-    if memory is not None and len(memory) > 0:
-        write_memory(memory)
+    def read(self) -> str:
+        """
+        Read and format the memory for the agent
+        :return: Formatted memory for the agent
+        """
+        return format_memory(self.read_raw())
 
-    return "Stopped!"
+    def read_raw(self) -> list:
+        """
+        Read memory from the JSON file and return it as a raw list unsuitable for a string output.
+        """
+        if not os.path.exists(self.path):
+            return []
 
+        with open(self.path, "r") as f:
+            memory = json.load(f)
 
-def read_memory() -> str:
-    """
-    Read and format the memory for the agent
-    :return: Formatted memory for the agent
-    """
-    raw_memory = read_memory_raw()
-    return format_memory(raw_memory)
+        return sorted(memory, key=lambda x: x["datetime"])
+
+    def discard_from(self, timestamp: int):
+        """Remove memory entries written at or after `timestamp` (Unix seconds)."""
+        raw_memory = self.read_raw()
+        kept = [item for item in raw_memory if item["datetime"] < timestamp]
+        if len(kept) != len(raw_memory):
+            self._save(kept)
+
+    def _save(self, raw_memory: list):
+        with open(self.path, "w") as f:
+            json.dump(raw_memory, f)
 
 
 def format_memory(raw_memory: list) -> str:
@@ -90,17 +103,3 @@ def format_memory(raw_memory: list) -> str:
         formatted_memory += f"===== Entry {num + 1} =====\n\n{item['entry']}\n\n"
 
     return formatted_memory
-
-
-def read_memory_raw() -> list:
-    """
-    Read memory from the JSON file and return it as a raw list unsuitable for a string output.
-    """
-    if not os.path.exists(MEMORY_FILE):
-        return []
-
-    with open(MEMORY_FILE, "r") as f:
-        memory = json.load(f)
-        sorted(memory, key=lambda x: x["datetime"])
-
-        return memory

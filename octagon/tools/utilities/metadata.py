@@ -1,12 +1,9 @@
 from collections.abc import Callable
+from functools import partial
 
+from octagon.simulation.clock import Clock
 from octagon.tools.tool_definition import ToolDefinition
-from octagon.tools.utilities.time_management import (
-    read_memory,
-    stop,
-    wait,
-    write_memory,
-)
+from octagon.tools.utilities.time_management import Memory, wait
 
 
 class UtilityTools(ToolDefinition):
@@ -14,8 +11,9 @@ class UtilityTools(ToolDefinition):
     Utility tools to manage memory and time.
     """
 
-    def __init__(self):
-        pass
+    def __init__(self, clock: Clock, memory: Memory):
+        self.clock = clock
+        self.memory = memory
 
     def description(self) -> list[dict]:
         return [
@@ -99,8 +97,8 @@ class UtilityTools(ToolDefinition):
 
     def dispatch_dictionary(self) -> dict[str, Callable]:
         return {
-            "wait": wait,
-            "write_memory": write_memory,
-            "read_memory": read_memory,
-            "stop": stop,
+            "wait": partial(wait, self.clock),
+            "write_memory": self.memory.write,
+            "read_memory": self.memory.read,
+            "stop": self.memory.stop,
         }

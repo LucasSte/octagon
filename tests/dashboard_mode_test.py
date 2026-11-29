@@ -7,9 +7,7 @@ from textual.widgets import Input, RichLog, Select, Static
 
 from octagon.agent.trader_agent import TraderAgent
 from octagon.dashboard.dashboard import LIVE_MODE, SIMULATION_MODE, Dashboard
-from octagon.simulation.clock import RealClock, get_clock
-from octagon.simulation.replay import disable_replay
-from octagon.tools.utilities import time_management
+from octagon.simulation.clock import RealClock
 
 
 def log_text(app) -> str:
@@ -22,7 +20,6 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
         self.agent = TraderAgent(1, "prompt", "http://localhost:1", "model", True)
 
     def tearDown(self):
-        disable_replay()
         if os.path.exists("memory_replay.json"):
             os.remove("memory_replay.json")
 
@@ -40,8 +37,10 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
 
             await self.submit_day(app, pilot, "2026-11-20 10:15")
             self.assertEqual(self.agent.replay.day, date(2026, 11, 20))
-            self.assertEqual(f"{get_clock().now():%Y-%m-%d %H:%M}", "2026-11-20 10:15")
-            self.assertEqual(time_management.MEMORY_FILE, "memory_replay.json")
+            self.assertEqual(
+                f"{self.agent.clock.now():%Y-%m-%d %H:%M}", "2026-11-20 10:15"
+            )
+            self.assertEqual(self.agent.environment.memory.path, "memory_replay.json")
             self.assertEqual(
                 app.query_one("#mode_select", Select).value, SIMULATION_MODE
             )
@@ -51,7 +50,7 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
             app.query_one("#mode_select", Select).value = LIVE_MODE
             await pilot.pause()
             self.assertIsNone(self.agent.replay)
-            self.assertIsInstance(get_clock(), RealClock)
+            self.assertIsInstance(self.agent.clock, RealClock)
 
     async def test_selecting_simulation_without_day_asks_for_one(self, _check):
         app = Dashboard(self.agent)

@@ -6,8 +6,6 @@ from datetime import time as dtime
 import pandas as pd
 
 from octagon.agent.trader_agent import TraderAgent
-from octagon.simulation import clock as clock_module
-from octagon.simulation import market_data as market_data_module
 from octagon.simulation.clock import MARKET_TZ, RealClock, SimulatedClock
 from octagon.simulation.market_data import (
     MarketClosedError,
@@ -19,13 +17,16 @@ from octagon.simulation.replay import (
     REPLAY_UNAVAILABLE_TOOLS,
     ReplayConfig,
     check_replay_day,
-    enable_replay,
+    live_environment,
     parse_replay_start,
+    replay_environment,
     trading_days,
 )
 from octagon.tools.assets.portfolio import Portfolio, Possession, Purchase
 from octagon.tools.market_data import yahoo
-from octagon.tools.utilities import time_management
+from octagon.tools.utilities.time_management import Memory, wait
+
+TEST_MEMORY = "memory_replay_test.json"
 
 DAY = date(2026, 11, 3)  # a Tuesday
 
@@ -77,15 +78,10 @@ class ReplayTest(unittest.TestCase):
     def setUp(self):
         self.clock = SimulatedClock(at(10, 0), at(16, 0))
         self.provider = ReplayMarketData(self.clock, slippage_bps=10, fetch=fake_fetch)
-        clock_module.set_clock(self.clock)
-        market_data_module.set_market_data(self.provider)
 
     def tearDown(self):
-        clock_module.set_clock(RealClock())
-        market_data_module.set_market_data(YahooMarketData())
-        time_management.set_memory_file("memory.json")
-        if os.path.exists("memory_replay_test.json"):
-            os.remove("memory_replay_test.json")
+        if os.path.exists(TEST_MEMORY):
+            os.remove(TEST_MEMORY)
 
     def test_last_price_uses_last_completed_minute(self):
         self.clock.reset(at(10, 0, 30))
@@ -141,7 +137,9 @@ class ReplayTest(unittest.TestCase):
     def test_failed_sell_keeps_holdings(self):
         self.clock.reset(at(17, 0))
         portfolio = Portfolio(
-            0.0, {"AAPL": Possession(2, 200.0, [Purchase(price=100.0, amount=2)])}
+            0.0,
+            {"AAPL": Possession(2, 200.0, [Purchase(price=100.0, amount=2)])},
+            self.provider,
         )
         with self.assertRaises(MarketClosedError):
             portfolio.sell_item("AAPL", 1)
@@ -150,17 +148,19 @@ class ReplayTest(unittest.TestCase):
 
     def test_tools_use_simulated_time(self):
         self.clock.reset(at(13, 44))
-        self.assertIn("2026-11-03 13:44", yahoo.today_date_time())
-        self.assertEqual(yahoo.validate_date("2026-11-04"), "Date in the future")
-        table = yahoo.formatted_intraday_data("AAPL", "1d", "15m")
+        self.assertIn("2026-11-03 13:44", yahoo.today_date_time(self.clock))
+        self.assertEqual(
+            yahoo.validate_date(self.clock, "2026-11-04"), "Date in the future"
+        )
+        table = yahoo.formatted_intraday_data(self.provider, "AAPL", "1d", "15m")
         self.assertIn("2026-11-03 13:15:00", table)
         self.assertNotIn("2026-11-03 13:30:00", table)
 
     def test_wait_advances_clock_and_reports_close(self):
         self.clock.reset(at(15, 50), at(16, 0))
-        self.assertEqual(time_management.wait(300), "Waited 300")
+        self.assertEqual(wait(self.clock, 300), "Waited 300")
         self.assertEqual(self.clock.now(), at(15, 55))
-        self.assertIn("market is now closed", time_management.wait(600))
+        self.assertIn("market is now closed", wait(self.clock, 600))
         self.assertTrue(self.clock.session_over())
 
     def test_turn_cost(self):
@@ -179,14 +179,19 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(period_start(saturday, "1d").date(), date(2026, 11, 6))
         self.assertEqual(period_start(now, "1y").date(), date(2025, 11, 3))
 
-    def make_agent(self, replay=None):
-        return TraderAgent(1, "prompt", "http://localhost:1", "model", True, replay)
+    def make_agent(self, environment=None):
+        return TraderAgent(
+            1, "prompt", "http://localhost:1", "model", True, environment
+        )
 
     def sim_config(self, day, **kwargs):
-        return ReplayConfig(day=day, memory_file="memory_replay_test.json", **kwargs)
+        return ReplayConfig(day=day, memory_file=TEST_MEMORY, **kwargs)
+
+    def sim_environment(self, day, **kwargs):
+        return replay_environment(self.sim_config(day, **kwargs), fetch=fake_fetch)
 
     def test_replay_agent_hides_live_only_tools(self):
-        agent = self.make_agent(self.sim_config(DAY))
+        agent = self.make_agent(self.sim_environment(DAY))
         offered = {tool["function"]["name"] for tool in agent.available_tools}
         self.assertFalse(offered & REPLAY_UNAVAILABLE_TOOLS)
         self.assertEqual(agent.dispatcher.excluded_tools, REPLAY_UNAVAILABLE_TOOLS)
@@ -195,9 +200,43 @@ class ReplayTest(unittest.TestCase):
         agent.set_replay(None)
         offered = {tool["function"]["name"] for tool in agent.available_tools}
         self.assertTrue(REPLAY_UNAVAILABLE_TOOLS <= offered)
-        self.assertIsInstance(clock_module.get_clock(), RealClock)
-        self.assertIsInstance(market_data_module.get_market_data(), YahooMarketData)
-        self.assertEqual(time_management.MEMORY_FILE, "memory.json")
+        self.assertIsInstance(agent.clock, RealClock)
+        self.assertIsInstance(agent.environment.market_data, YahooMarketData)
+        self.assertEqual(agent.environment.memory.path, "memory.json")
+
+    def test_agent_tools_use_the_injected_environment(self):
+        agent = self.make_agent(self.sim_environment(DAY, start_time=dtime(13, 44)))
+        tools = agent.dispatcher.dispatch_dictionary
+        self.assertIn("2026-11-03 13:44", tools["today_date_time"]())
+        table = tools["formatted_intraday_data"](
+            ticker="AAPL", period="1d", interval="15m"
+        )
+        self.assertIn("2026-11-03 13:15:00", table)
+        self.assertNotIn("2026-11-03 13:30:00", table)
+
+        tools["wait"](seconds=60)
+        self.assertEqual(agent.clock.now(), at(13, 45))
+        tools["write_memory"](content="note")
+        self.assertEqual(
+            agent.environment.memory.read_raw()[0]["datetime"],
+            int(at(13, 45).timestamp()),
+        )
+        self.assertIn(
+            "Bought 1 units of AAPL", tools["buy_item"](ticker="AAPL", amount=1)
+        )
+
+    def test_simulated_and_live_agents_coexist(self):
+        simulated = self.make_agent(self.sim_environment(DAY))
+        live = self.make_agent()
+        self.assertEqual(simulated.clock.now(), at(9, 30))
+        self.assertIsInstance(live.clock, RealClock)
+        self.assertIn(
+            "2026-11-03 09:30",
+            simulated.dispatcher.dispatch_dictionary["today_date_time"](),
+        )
+        self.assertNotIn(
+            "2026-11-03 09:30", live.dispatcher.dispatch_dictionary["today_date_time"]()
+        )
 
     def test_switching_modes_keeps_portfolios_apart(self):
         agent = self.make_agent()
@@ -206,15 +245,16 @@ class ReplayTest(unittest.TestCase):
             1, 100.0, [Purchase(100.0, 1)]
         )
 
-        agent.set_replay(self.sim_config(DAY))
+        agent.set_environment(self.sim_environment(DAY))
         self.assertEqual(agent.portfolio.balance, 10000)
         self.assertEqual(agent.portfolio.portfolio_map, {})
         self.assertEqual(agent.portfolio.file_path, "portfolio_replay.json")
-        self.assertEqual(clock_module.get_clock().now(), at(9, 30))
+        self.assertIs(agent.portfolio.market_data, agent.environment.market_data)
+        self.assertEqual(agent.clock.now(), at(9, 30))
         agent.portfolio.balance = 9000.0
 
         # Moving forward in time keeps the simulated portfolio...
-        message = agent.set_replay(self.sim_config(DAY + timedelta(days=1)))
+        message = agent.set_environment(self.sim_environment(DAY + timedelta(days=1)))
         self.assertIn("Kept", message)
         self.assertEqual(agent.portfolio.balance, 9000.0)
 
@@ -225,19 +265,19 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(agent.portfolio.file_path, "portfolio.json")
 
         # ...and going back in time starts over, since later holdings would leak the future.
-        message = agent.set_replay(self.sim_config(DAY))
+        message = agent.set_environment(self.sim_environment(DAY))
         self.assertIn("new simulated portfolio", message)
         self.assertEqual(agent.portfolio.balance, 10000)
 
     def test_memory_from_later_days_is_discarded(self):
-        time_management.set_memory_file("memory_replay_test.json")
+        memory = Memory(TEST_MEMORY, self.clock)
         self.clock.reset(at(15, 0))
-        time_management.write_memory("tuesday")
+        memory.write("tuesday")
         self.clock.reset(at(15, 0, day=DAY + timedelta(days=1)))
-        time_management.write_memory("wednesday")
+        memory.write("wednesday")
 
-        enable_replay(self.sim_config(DAY + timedelta(days=1)))
-        entries = [item["entry"] for item in time_management.read_memory_raw()]
+        environment = self.sim_environment(DAY + timedelta(days=1))
+        entries = [item["entry"] for item in environment.memory.read_raw()]
         self.assertEqual(entries, ["tuesday"])
 
     def test_parse_replay_start(self):
@@ -261,18 +301,21 @@ class ReplayTest(unittest.TestCase):
         self.assertIsNotNone(check_replay_day(today, today)[0])
         self.assertIsNotNone(check_replay_day(date(2026, 11, 21), today)[0])
 
-    def test_enable_replay_sets_globals(self):
-        clock, provider = enable_replay(
-            ReplayConfig(day=DAY, memory_file="memory_replay_test.json")
-        )
-        self.assertIs(clock_module.get_clock(), clock)
-        self.assertIs(market_data_module.get_market_data(), provider)
-        self.assertEqual(clock.now(), at(9, 30))
-        time_management.write_memory("note")
-        self.assertTrue(os.path.exists("memory_replay_test.json"))
+    def test_environments_share_one_clock(self):
+        environment = self.sim_environment(DAY)
+        self.assertIs(environment.market_data.clock, environment.clock)
+        self.assertIs(environment.memory.clock, environment.clock)
+        self.assertEqual(environment.clock.now(), at(9, 30))
+        environment.memory.write("note")
+        self.assertTrue(os.path.exists(TEST_MEMORY))
         self.assertEqual(
-            time_management.read_memory_raw()[0]["datetime"], int(at(9, 30).timestamp())
+            environment.memory.read_raw()[0]["datetime"], int(at(9, 30).timestamp())
         )
+
+        live = live_environment()
+        self.assertIsInstance(live.clock, RealClock)
+        self.assertIs(live.memory.clock, live.clock)
+        self.assertFalse(live.is_simulation)
 
     def test_minute_requests_are_split_into_short_ranges(self):
         def strict_fetch(ticker, interval, start, end):

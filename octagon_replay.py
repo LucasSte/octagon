@@ -23,7 +23,6 @@ from datetime import date, time
 
 from octagon.dashboard.log_type import LogType
 from octagon.octagon_agent import OctagonAgent
-from octagon.simulation.market_data import get_market_data
 from octagon.simulation.replay import ReplayConfig, session_bounds, trading_days
 from octagon_trade import INITIAL_PROMPT, MODEL, URL
 
@@ -109,9 +108,9 @@ def main():
                 os.remove(path)
 
     agent = OctagonAgent(args.iterations, REPLAY_PROMPT, URL, MODEL, replay=config)
-    portfolio = agent.inner_agent.portfolio
+    trader = agent.inner_agent
     if args.resume and os.path.exists(config.portfolio_file):
-        portfolio.load()
+        trader.portfolio.load()
 
     if args.dashboard:
         if args.days != 1:
@@ -127,32 +126,35 @@ def main():
         )
     )
 
-    provider = get_market_data()
     starting_value = None
     benchmark_start = None
     last_day = None
 
     for day in trading_days(args.date, args.days):
+        if trader.replay.day != day:
+            # A new simulated clock and data source for the day; the portfolio carries forward.
+            trader.set_replay(replace(config, day=day))
+        provider = trader.environment.market_data
         if not provider.has_session(day):
             print(f"=== {day}: market closed, skipping ===")
             continue
 
-        start, end = session_bounds(replace(config, day=day))
-        agent.clock.reset(start, end)
+        start, end = session_bounds(trader.replay)
         if starting_value is None:
-            starting_value = portfolio.total_value()
+            starting_value = trader.portfolio.total_value()
             benchmark_start = provider.last_price(BENCHMARK)
 
         print(
             f"\n=== Replaying {day} from {start:%H:%M} to {end:%H:%M} ===", flush=True
         )
-        agent.inner_agent.clear_history()
+        trader.clear_history()
         agent.run_silent()
 
-        agent.clock.reset(end, end)
-        portfolio.save()
+        # Value everything at the close, whenever the agent stopped.
+        trader.clock.reset(end, end)
+        trader.portfolio.save()
         print(
-            f"=== {day} close: portfolio value ${portfolio.total_value():,.2f} ===",
+            f"=== {day} close: portfolio value ${trader.portfolio.total_value():,.2f} ===",
             flush=True,
         )
         last_day = day
@@ -161,8 +163,9 @@ def main():
         print("No trading days in the requested range.")
         return
 
+    portfolio = trader.portfolio
     final_value = portfolio.total_value()
-    benchmark_end = provider.last_price(BENCHMARK)
+    benchmark_end = trader.environment.market_data.last_price(BENCHMARK)
     agent_return = (final_value / starting_value - 1) * 100
     benchmark_return = (benchmark_end / benchmark_start - 1) * 100
 

@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yfinance as yf
 
-from octagon.simulation.clock import get_clock
-from octagon.simulation.market_data import get_market_data
+from octagon.simulation.clock import Clock
+from octagon.simulation.market_data import MarketData
 
 """
 UTILITY FUNCTIONS.
@@ -36,27 +36,29 @@ def rate_limit(max_per_second=2):
     return decorator
 
 
-def real_time_price(ticker):
-    """Latest price according to the active market data provider (live or replay)."""
-    return get_market_data().last_price(ticker)
+def real_time_price(market_data: MarketData, ticker):
+    """Latest price according to the market data provider (live or replay)."""
+    return market_data.last_price(ticker)
 
 
-def get_historical_data(symbol, start, end, interval="1d"):
+def get_historical_data(market_data: MarketData, symbol, start, end, interval="1d"):
     """
     Get historical OHLCV data.
 
     Intervals: 1m, 2m, 5m, 15m, 30m, 60m, 90m, 1h, 1d, 5d, 1wk, 1mo, 3mo
     """
-    return get_market_data().history(symbol, start=start, end=end, interval=interval)
+    return market_data.history(symbol, start=start, end=end, interval=interval)
 
 
-def get_intraday_historical_data(symbol, period, interval="5m"):
+def get_intraday_historical_data(
+    market_data: MarketData, symbol, period, interval="5m"
+):
     """
     Get historical OHLCV data.
 
     Intervals: 1m, 2m, 5m, 15m, 30m, 60m, 90m, 1h, 1d, 5d, 1wk, 1mo, 3mo
     """
-    return get_market_data().history(symbol, period=period, interval=interval)
+    return market_data.history(symbol, period=period, interval=interval)
 
 
 allowed_intervals = {
@@ -76,7 +78,7 @@ allowed_intraday_intervals = {"1m", "2m", "5m", "15m", "30m", "60m", "90m"}
 allowed_intraday_periods = {"1d", "2d", "3d"}
 
 
-def validate_date(date_string):
+def validate_date(clock: Clock, date_string):
     try:
         # Parse the date string
         date_obj = datetime.strptime(date_string, "%Y-%m-%d").replace(
@@ -84,7 +86,7 @@ def validate_date(date_string):
         )
 
         # Check if date is not in the future
-        today = get_clock().now()
+        today = clock.now()
         if date_obj >= today:
             return "Date in the future"
 
@@ -120,13 +122,15 @@ def get_company_info(symbol):
     }
 
 
-def get_financials(symbol):
+def get_financials(market_data: MarketData, symbol):
     # In replay mode, statements that were not yet published at the simulated time are removed.
-    return get_market_data().financial_statements(symbol)
+    return market_data.financial_statements(symbol)
 
 
-def build_financials_table(symbol, income_key, balance_key, cash_flow_key):
-    financials = get_financials(symbol)
+def build_financials_table(
+    market_data: MarketData, symbol, income_key, balance_key, cash_flow_key
+):
+    financials = get_financials(market_data, symbol)
 
     income = financials[income_key]
     balance = financials[balance_key]
@@ -171,8 +175,10 @@ def build_financials_table(symbol, income_key, balance_key, cash_flow_key):
     return full_table
 
 
-def build_financials_table_with_pandas(symbol, income_key, balance_key, cash_flow_key):
-    financials = get_financials(symbol)
+def build_financials_table_with_pandas(
+    market_data: MarketData, symbol, income_key, balance_key, cash_flow_key
+):
+    financials = get_financials(market_data, symbol)
 
     income = financials[income_key]
     balance = financials[balance_key]

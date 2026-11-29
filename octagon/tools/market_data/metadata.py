@@ -1,5 +1,8 @@
 from collections.abc import Callable
+from functools import partial
 
+from octagon.simulation.clock import Clock
+from octagon.simulation.market_data import MarketData
 from octagon.tools.market_data.yahoo import *
 from octagon.tools.tool_definition import ToolDefinition
 
@@ -9,8 +12,9 @@ class MarketDataTools(ToolDefinition):
     Tools to provide real time and historical financial data.
     """
 
-    def __init__(self):
-        pass
+    def __init__(self, market_data: MarketData, clock: Clock):
+        self.market_data = market_data
+        self.clock = clock
 
     def description(self) -> list[dict]:
         return [
@@ -244,13 +248,21 @@ class MarketDataTools(ToolDefinition):
 
     def dispatch_dictionary(self) -> dict[str, Callable]:
         return {
-            "formatted_price": formatted_price,
-            "today_date_time": today_date_time,
-            "formatted_historical_data": formatted_historical_data,
-            "formatted_intraday_data": formatted_intraday_data,
+            "formatted_price": partial(formatted_price, self.market_data),
+            "today_date_time": partial(today_date_time, self.clock),
+            "formatted_historical_data": partial(
+                formatted_historical_data, self.market_data, self.clock
+            ),
+            "formatted_intraday_data": partial(
+                formatted_intraday_data, self.market_data
+            ),
             "get_formatted_company_info": get_formatted_company_info,
-            "get_formatted_financials_for_past_three_years": get_formatted_financials_for_past_three_years,
-            "get_formatted_financials_for_past_three_quarters": get_formatted_financials_for_past_three_quarters,
+            "get_formatted_financials_for_past_three_years": partial(
+                get_formatted_financials_for_past_three_years, self.market_data
+            ),
+            "get_formatted_financials_for_past_three_quarters": partial(
+                get_formatted_financials_for_past_three_quarters, self.market_data
+            ),
             "get_options_chain": get_options_chain,
             "get_options_activity_simple_threshold_clusters": get_options_activity_simple_threshold_clusters,
             "get_formatted_analyst_data": get_formatted_analyst_data,

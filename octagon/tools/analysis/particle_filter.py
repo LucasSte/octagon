@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import t as student_t
 
-from octagon.simulation.market_data import get_market_data
+from octagon.simulation.market_data import MarketData
 
 MARKET_OPEN = dtime(9, 30)
 MARKET_CLOSE = dtime(16, 0)
@@ -41,7 +41,7 @@ GRANULARITY_CONFIG = {
 }
 
 
-def fetch_returns(ticker: str, granularity: str) -> tuple:
+def fetch_returns(market_data: MarketData, ticker: str, granularity: str) -> tuple:
     """
     Returns (returns, price) where returns has session/weekend-crossing
     gaps excluded (their log_return set to NaN and dropped), so a
@@ -53,7 +53,7 @@ def fetch_returns(ticker: str, granularity: str) -> tuple:
         raise ValueError(f"granularity must be one of {list(GRANULARITY_CONFIG)}")
     cfg = GRANULARITY_CONFIG[granularity]
 
-    provider = get_market_data()
+    provider = market_data
     if granularity == "1d":
         price = provider.history(ticker, period="1mo", interval="1d")["Close"]
     elif granularity == "1h":
@@ -268,7 +268,7 @@ def forecast_price_paths(
     }
 
 
-def particle_filter_forecast(ticker, granularity):
+def particle_filter_forecast(market_data: MarketData, ticker, granularity):
     horizon = 10
     n_particles = 5000
     dof = 6.0
@@ -280,7 +280,7 @@ def particle_filter_forecast(ticker, granularity):
     cfg = GRANULARITY_CONFIG[granularity]
     unit = cfg["unit"]
 
-    returns, price = fetch_returns(ticker, granularity)
+    returns, price = fetch_returns(market_data, ticker, granularity)
     params = calibrate_sv_params(returns.values, phi)
 
     formatted_response = (

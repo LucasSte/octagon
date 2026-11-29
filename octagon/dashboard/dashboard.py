@@ -13,7 +13,7 @@ from textual.worker import get_current_worker
 
 from octagon.agent.trader_agent import TraderAgent
 from octagon.dashboard.log_type import LogType
-from octagon.simulation.clock import MARKET_TZ, get_clock
+from octagon.simulation.clock import MARKET_TZ
 from octagon.simulation.replay import (
     ReplayConfig,
     check_replay_day,
@@ -229,7 +229,7 @@ class Dashboard(App):
         if self.agent.replay is None:
             text += "Mode: live"
         else:
-            text += f"Mode: simulation\n{get_clock().now():%Y-%m-%d %H:%M}"
+            text += f"Mode: simulation\n{self.agent.clock.now():%Y-%m-%d %H:%M}"
         self.query_one("#top_row_right", Static).update(
             Panel(text, title="Agent", border_style="green", expand=True)
         )
@@ -305,7 +305,7 @@ class Dashboard(App):
         self.refresh_agent_panel()
 
     def simulated_session_over(self) -> bool:
-        if self.agent.replay is not None and get_clock().session_over():
+        if self.agent.replay is not None and self.agent.clock.session_over():
             self.main_log_update(
                 LogType.ERROR,
                 f"The simulated session of {self.agent.replay.day} is over. "

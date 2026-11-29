@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from octagon.dashboard.log_type import LogType
+from octagon.simulation.market_data import MarketData, YahooMarketData
 from octagon.tools.assets.available_assets import available_assets
 from octagon.tools.market_data import yahoo
 from octagon.tools.tool_definition import ToolDefinition
@@ -23,12 +24,23 @@ class Possession:
 
 
 class Portfolio(ToolDefinition):
-    def __init__(self, balance: float, portfolio_map: dict[str, Possession]):
+    def __init__(
+        self,
+        balance: float,
+        portfolio_map: dict[str, Possession],
+        market_data: MarketData | None = None,
+        file_path: str = "portfolio.json",
+    ):
+        """
+        :param market_data: Where prices come from. Defaults to live Yahoo data.
+        :param file_path: File used by `save` and `load`.
+        """
+        self.market_data = market_data or YahooMarketData()
         self.balance = balance
         self.portfolio_map = portfolio_map
         self.interface_callback: Callable[[str, float]] | None = None
         self.session_history = []
-        self.file_path = "portfolio.json"
+        self.file_path = file_path
 
     def snapshot(self) -> dict:
         """Copy of the portfolio's state, to restore later with `restore`."""
@@ -54,7 +66,7 @@ class Portfolio(ToolDefinition):
                 f"Invalid amount {amount}: the amount to buy must be a positive number."
             )
 
-        price = yahoo.execution_price(ticker, "buy")
+        price = yahoo.execution_price(self.market_data, ticker, "buy")
         total = amount * price
         if total > self.balance:
             return "Insufficient Balance"
@@ -101,7 +113,7 @@ class Portfolio(ToolDefinition):
             amount = possession.quantity
 
         # Get the price before touching the holdings, so a failed quote leaves them intact.
-        price = yahoo.execution_price(ticker, "sell")
+        price = yahoo.execution_price(self.market_data, ticker, "sell")
 
         self.portfolio_map[ticker].quantity -= amount
 
@@ -147,7 +159,7 @@ class Portfolio(ToolDefinition):
         if len(self.portfolio_map) > 0:
             final_string += "Assets: \n"
             for ticker, possession in self.portfolio_map.items():
-                price = yahoo.real_time_price(ticker)
+                price = yahoo.real_time_price(self.market_data, ticker)
                 total = possession.quantity * price
                 profit_or_loss = total - possession.purchase_value
                 profit_or_loss_percent = (
@@ -167,7 +179,9 @@ class Portfolio(ToolDefinition):
         """Uninvested balance plus the market value of every holding."""
         value = self.balance
         for ticker, possession in self.portfolio_map.items():
-            value += possession.quantity * yahoo.real_time_price(ticker)
+            value += possession.quantity * yahoo.real_time_price(
+                self.market_data, ticker
+            )
         return value
 
     def print_portfolio(self, callback: Callable[[LogType, str], None]):

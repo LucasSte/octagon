@@ -3,12 +3,13 @@ from datetime import date, datetime, time
 
 import pandas as pd
 
-from octagon.simulation.clock import MARKET_TZ, RealClock, SimulatedClock, set_clock
+from octagon.simulation.clock import MARKET_TZ, Clock, RealClock, SimulatedClock
 from octagon.simulation.market_data import (
+    MarketData,
     ReplayMarketData,
     YahooMarketData,
-    set_market_data,
 )
+from octagon.tools.utilities.time_management import Memory
 
 # Yahoo keeps 1-minute bars for about this long; older days use coarser bars.
 MINUTE_DATA_DAYS = 29
@@ -42,30 +43,59 @@ def session_bounds(config: ReplayConfig) -> tuple[datetime, datetime]:
     return start, end
 
 
-def enable_replay(config: ReplayConfig) -> tuple[SimulatedClock, ReplayMarketData]:
-    """Switch every tool to the simulated clock and point-in-time market data."""
-    from octagon.tools.utilities import time_management
+@dataclass(frozen=True)
+class TradingEnvironment:
+    """
+    Everything that differs between live trading and a simulation. The agent builds its tools and
+    portfolio from one of these, injecting the clock, market data and memory into them.
+    """
 
+    clock: Clock
+    market_data: MarketData
+    memory: Memory
+    portfolio_file: str
+    replay: ReplayConfig | None = None
+
+    @property
+    def is_simulation(self) -> bool:
+        return self.replay is not None
+
+
+def live_environment(
+    memory_file: str = "memory.json", portfolio_file: str = "portfolio.json"
+) -> TradingEnvironment:
+    """Wall clock and live Yahoo data."""
+    clock = RealClock()
+    return TradingEnvironment(
+        clock=clock,
+        market_data=YahooMarketData(),
+        memory=Memory(memory_file, clock),
+        portfolio_file=portfolio_file,
+    )
+
+
+def replay_environment(config: ReplayConfig, fetch=None) -> TradingEnvironment:
+    """
+    Simulated clock and point-in-time historical data for the day in `config`.
+
+    Memory entries written on or after the simulated day are deleted from the memory file, since
+    they would tell the agent the future.
+
+    :param fetch: Optional raw data source for ReplayMarketData (defaults to Yahoo).
+    """
     start, end = session_bounds(config)
     clock = SimulatedClock(start, end, config.turn_seconds)
-    provider = ReplayMarketData(clock, config.slippage_bps)
-    set_clock(clock)
-    set_market_data(provider)
-    time_management.set_memory_file(config.memory_file)
-    # Memories written on or after the simulated day would tell the agent the future.
-    time_management.discard_memory_from(
+    memory = Memory(config.memory_file, clock)
+    memory.discard_from(
         int(datetime.combine(config.day, time(0, 0), tzinfo=MARKET_TZ).timestamp())
     )
-    return clock, provider
-
-
-def disable_replay():
-    """Go back to the wall clock and live Yahoo data."""
-    from octagon.tools.utilities import time_management
-
-    set_clock(RealClock())
-    set_market_data(YahooMarketData())
-    time_management.set_memory_file("memory.json")
+    return TradingEnvironment(
+        clock=clock,
+        market_data=ReplayMarketData(clock, config.slippage_bps, fetch),
+        memory=memory,
+        portfolio_file=config.portfolio_file,
+        replay=config,
+    )
 
 
 def parse_replay_start(text: str) -> tuple[date, time]:

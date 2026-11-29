@@ -1,5 +1,7 @@
 import mplfinance as mpf
 
+from octagon.simulation.clock import Clock
+from octagon.simulation.market_data import MarketData
 from octagon.tools.market_data.yahoo_utils import *
 
 """
@@ -7,32 +9,33 @@ FUNCTIONS TO BE USED AS TOOLS FOR AGENTS.
 """
 
 
-def execution_price(ticker, side):
+def execution_price(market_data: MarketData, ticker, side):
     """Price at which a market order fills now. side is 'buy' or 'sell'."""
-    provider = get_market_data()
-    if provider.is_live:
-        return real_time_price(ticker)
-    return provider.execution_price(ticker, side)
+    if market_data.is_live:
+        return real_time_price(market_data, ticker)
+    return market_data.execution_price(ticker, side)
 
 
-def formatted_price(ticker):
+def formatted_price(market_data: MarketData, ticker):
     """Return ticker current price formatted for LLM"""
-    price = real_time_price(ticker)
+    price = real_time_price(market_data, ticker)
     return f"{ticker}: ${price:.2f}"
 
 
-def today_date_time():
+def today_date_time(clock: Clock):
     """
     Return's today's date in the format YYYY-MM-DD
     Synced to New York time zone (stock exchange)
     :return: Date
     """
-    now_ny = get_clock().now()
+    now_ny = clock.now()
     formatted = "Today's date (YYYY-MM-DD HH:MM): "
     return formatted + now_ny.strftime("%Y-%m-%d %H:%M")
 
 
-def formatted_historical_data(ticker, start, end, interval):
+def formatted_historical_data(
+    market_data: MarketData, clock: Clock, ticker, start, end, interval
+):
     """
     Dates in YYYY-MM-DD. The end date cannot be the same as the start one, even if you want today's information.
     Intervals: 1, 2, 5, 15, 30, 60 or 90 minutes, 1 or 5 days, 1 week, 1mo, 3mo
@@ -42,23 +45,23 @@ def formatted_historical_data(ticker, start, end, interval):
         return f"Invalid interval: {interval}"
 
     if start is not None:
-        start_val = validate_date(start)
+        start_val = validate_date(clock, start)
         if start_val != "":
             return start_val
 
     if end is not None:
-        end_val = validate_date(end)
+        end_val = validate_date(clock, end)
         if end_val != "":
             return end_val
 
-    historical_data = get_historical_data(ticker, start, end, interval)
+    historical_data = get_historical_data(market_data, ticker, start, end, interval)
     if historical_data.empty:
         return f"No data available for {ticker}"
 
     return format_historical_data_pandas(historical_data)
 
 
-def formatted_intraday_data(ticker, period, interval):
+def formatted_intraday_data(market_data: MarketData, ticker, period, interval):
     """
     Period as days, and interval only in minutes.
     """
@@ -67,7 +70,9 @@ def formatted_intraday_data(ticker, period, interval):
     if period not in allowed_intraday_periods:
         return f"Invalid period: {period}"
 
-    historical_data = get_intraday_historical_data(ticker, period, interval)
+    historical_data = get_intraday_historical_data(
+        market_data, ticker, period, interval
+    )
 
     if historical_data.empty:
         return f"Not data available for {ticker}"
@@ -76,7 +81,14 @@ def formatted_intraday_data(ticker, period, interval):
 
 
 def formatted_historical_data_as_plot_figure(
-    ticker, start, end, interval, plot_type, moving_average
+    market_data: MarketData,
+    clock: Clock,
+    ticker,
+    start,
+    end,
+    interval,
+    plot_type,
+    moving_average,
 ):
     """
     Returns historical data in a graph plot.
@@ -90,16 +102,16 @@ def formatted_historical_data_as_plot_figure(
         return f"Invalid plot type: {plot_type}"
 
     if start is not None:
-        start_val = validate_date(start)
+        start_val = validate_date(clock, start)
         if start_val != "":
             return start_val
 
     if end is not None:
-        end_val = validate_date(end)
+        end_val = validate_date(clock, end)
         if end_val != "":
             return end_val
 
-    historical_data = get_historical_data(ticker, start, end, interval)
+    historical_data = get_historical_data(market_data, ticker, start, end, interval)
 
     ohlc = historical_data.loc[:, ["Open", "High", "Low", "Close"]]
     ohlc["Date"] = pd.to_datetime(ohlc.index)
@@ -138,23 +150,27 @@ def get_formatted_company_info(ticker):
     return formatted
 
 
-def get_formatted_financials_for_past_three_years(symbol):
+def get_formatted_financials_for_past_three_years(market_data: MarketData, symbol):
     """
     Returns total revenue, gross profit, net income, ebitda, total assets, and free cash flow for the past three years
     """
     # Try the pandas version too <===
     return build_financials_table(
-        symbol, "income_statement", "balance_sheet", "cash_flow"
+        market_data, symbol, "income_statement", "balance_sheet", "cash_flow"
     )
 
 
-def get_formatted_financials_for_past_three_quarters(symbol):
+def get_formatted_financials_for_past_three_quarters(market_data: MarketData, symbol):
     """
     Returns total revenue, gross profit, net income, ebitda, total assets, and free cash flow for the past three quarters
     """
     # Try the pandas version too <===
     return build_financials_table(
-        symbol, "quarterly_income", "quarterly_balance", "quarterly_cash_flow"
+        market_data,
+        symbol,
+        "quarterly_income",
+        "quarterly_balance",
+        "quarterly_cash_flow",
     )
 
 

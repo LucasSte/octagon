@@ -1,40 +1,39 @@
 import os
 import unittest
 
-from octagon.tools.utilities.time_management import (
-    read_memory,
-    read_memory_raw,
-    write_memory,
-)
+from octagon.simulation.clock import RealClock
+from octagon.tools.utilities.time_management import Memory
 
 
 class TestMemory(unittest.TestCase):
-    @classmethod
-    def tearDown(cls):
+    def setUp(self):
+        self.memory = Memory("memory.json", RealClock())
+
+    def tearDown(self):
         os.remove("memory.json")
 
     def test_read_and_write(self):
-        write_memory("first entry")
-        write_memory("second entry")
+        self.memory.write("first entry")
+        self.memory.write("second entry")
 
-        raw_memory = read_memory_raw()
+        raw_memory = self.memory.read_raw()
         self.assertEqual(raw_memory[0]["entry"], "first entry")
         self.assertEqual(raw_memory[1]["entry"], "second entry")
 
     def test_seven_entries_limit(self):
         for i in range(10):
-            write_memory(f"entry no: {i}")
+            self.memory.write(f"entry no: {i}")
 
-        raw_memory = read_memory_raw()
+        raw_memory = self.memory.read_raw()
         self.assertEqual(len(raw_memory), 7)
         for num, item in enumerate(raw_memory):
             self.assertEqual(item["entry"], f"entry no: {num + 3}")
 
     def test_formatting(self):
-        write_memory("first item")
-        write_memory("second item")
+        self.memory.write("first item")
+        self.memory.write("second item")
 
-        print(read_memory())
+        print(self.memory.read())
 
 
 if __name__ == "__main__":

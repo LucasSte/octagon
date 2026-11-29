@@ -5,7 +5,9 @@ from datetime import time as dtime
 
 import pandas as pd
 
+from octagon.agent.tool_dispatch import ToolDispatch
 from octagon.agent.trader_agent import TraderAgent
+from octagon.dashboard.agent_state import AgentState
 from octagon.simulation.clock import MARKET_TZ, RealClock, SimulatedClock
 from octagon.simulation.market_data import (
     MarketClosedError,
@@ -194,15 +196,44 @@ class ReplayTest(unittest.TestCase):
         agent = self.make_agent(self.sim_environment(DAY))
         offered = {tool["function"]["name"] for tool in agent.available_tools}
         self.assertFalse(offered & REPLAY_UNAVAILABLE_TOOLS)
-        self.assertEqual(agent.dispatcher.excluded_tools, REPLAY_UNAVAILABLE_TOOLS)
+        self.assertFalse(
+            set(agent.dispatcher.dispatch_dictionary) & REPLAY_UNAVAILABLE_TOOLS
+        )
+        self.assertTrue(
+            REPLAY_UNAVAILABLE_TOOLS <= set(agent.dispatcher.registered_tools)
+        )
         self.assertIn("buy_item", offered)
 
         agent.set_replay(None)
         offered = {tool["function"]["name"] for tool in agent.available_tools}
         self.assertTrue(REPLAY_UNAVAILABLE_TOOLS <= offered)
+        self.assertTrue(
+            REPLAY_UNAVAILABLE_TOOLS <= set(agent.dispatcher.dispatch_dictionary)
+        )
         self.assertIsInstance(agent.clock, RealClock)
         self.assertIsInstance(agent.environment.market_data, YahooMarketData)
         self.assertEqual(agent.environment.memory.path, "memory.json")
+
+    def test_dispatcher_updates_tools_for_mode(self):
+        dispatcher = ToolDispatch()
+        dispatcher.register_dispatch({"buy_item": print, "get_options_chain": print})
+        self.assertEqual(
+            set(dispatcher.dispatch_dictionary), {"buy_item", "get_options_chain"}
+        )
+
+        dispatcher.update_for_mode(AgentState.SIMULATING)
+        self.assertEqual(set(dispatcher.dispatch_dictionary), {"buy_item"})
+        # Tools registered later follow the current mode too.
+        dispatcher.register_dispatch({"stocktwits_sentiments": print, "wait": print})
+        self.assertEqual(set(dispatcher.dispatch_dictionary), {"buy_item", "wait"})
+
+        dispatcher.update_for_mode(AgentState.WORKING)
+        self.assertEqual(
+            set(dispatcher.dispatch_dictionary),
+            {"buy_item", "get_options_chain", "stocktwits_sentiments", "wait"},
+        )
+        with self.assertRaises(ValueError):
+            dispatcher.update_for_mode(AgentState.TALKING)
 
     def test_agent_tools_use_the_injected_environment(self):
         agent = self.make_agent(self.sim_environment(DAY, start_time=dtime(13, 44)))

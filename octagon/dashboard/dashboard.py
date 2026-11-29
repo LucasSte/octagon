@@ -1,17 +1,17 @@
 import textwrap
 import threading
 from datetime import datetime
-from enum import Enum
 
 from rich.panel import Panel
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Input, RichLog, Select, Static
+from textual.widgets import Input, RichLog, Static
 from textual.worker import get_current_worker
 
 from octagon.agent.trader_agent import TraderAgent
+from octagon.dashboard.agent_state import AgentState
 from octagon.dashboard.log_type import LogType
 from octagon.simulation.clock import MARKET_TZ
 from octagon.simulation.replay import (
@@ -19,14 +19,6 @@ from octagon.simulation.replay import (
     check_replay_day,
     parse_replay_start,
 )
-
-LIVE_MODE = "live"
-SIMULATION_MODE = "simulation"
-
-
-class AgentState(Enum):
-    TALKING = 1
-    WORKING = 2
 
 
 class Dashboard(App):
@@ -46,9 +38,14 @@ class Dashboard(App):
         self.agent.set_log_callback(self.main_log_update)
         self.agent.set_assets_callback(self.update_assets)
         self.agent.set_iterations_callback(self.update_iterations)
-        self.state = AgentState.WORKING
+        # WORKING or SIMULATING (the agent's mode), or TALKING while the user talks to it.
+        self.state = self.agent.environment.mode
         self.agent_lock = threading.Lock()
         self.iterations = (0, 0)
+        # True while the command box asks for the day to simulate.
+        self.awaiting_simulation_day = False
+        # True when `live` was requested while a simulation was running.
+        self.switch_to_live_when_stopped = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="root"):
@@ -93,24 +90,6 @@ class Dashboard(App):
                         id="bottom_right",
                     )
 
-            with Horizontal(id="mode_bar"):
-                yield Select(
-                    [("Live trading", LIVE_MODE), ("Simulation", SIMULATION_MODE)],
-                    value=self.current_mode(),
-                    allow_blank=False,
-                    id="mode_select",
-                )
-                replay = self.agent.replay
-                yield Input(
-                    value=(
-                        f"{replay.day} {replay.start_time:%H:%M}"
-                        if replay is not None
-                        else ""
-                    ),
-                    placeholder="Day to simulate: YYYY-MM-DD or YYYY-MM-DD HH:MM, then Enter",
-                    id="sim_date",
-                )
-
             yield Input(
                 placeholder="Enter a command and press Enter...",
                 id="command",
@@ -151,14 +130,6 @@ class Dashboard(App):
         self.query_one("#top_right").styles.height = "1fr"
         self.query_one("#bottom_right").styles.height = "5fr"
 
-        # Mode bar
-        self.query_one("#mode_bar").styles.height = "auto"
-        self.query_one("#mode_select").styles.width = 24
-        date_box = self.query_one("#sim_date", Input)
-        date_box.styles.width = "1fr"
-        date_box.styles.border = ("round", "magenta")
-        date_box.border_title = "Simulated day (New York time)"
-
         # Command box
         self.working_input_box()
         self.refresh_agent_panel()
@@ -175,6 +146,16 @@ class Dashboard(App):
         command_box.styles.height = 3
         command_box.styles.border = ("round", "yellow")
         command_box.border_title = "Agent command input"
+        command_box.placeholder = "Enter a command and press Enter..."
+
+    def simulation_day_input_box(self):
+        command_box = self.query_one("#command", Input)
+        command_box.styles.height = 3
+        command_box.styles.border = ("round", "magenta")
+        command_box.border_title = "Day to simulate (New York time)"
+        command_box.placeholder = (
+            "YYYY-MM-DD or YYYY-MM-DD HH:MM, then Enter. Leave empty to cancel."
+        )
 
     def tool_status_update(self, message: str):
         log = self.query_one("#top_row_left", RichLog)
@@ -236,72 +217,91 @@ class Dashboard(App):
 
     # ---------- live / simulation mode ----------
 
-    def current_mode(self) -> str:
-        return LIVE_MODE if self.agent.replay is None else SIMULATION_MODE
-
     def agent_busy(self) -> bool:
         return self.active_worker is not None or self.agent_lock.locked()
 
-    def sync_mode_select(self):
-        self.query_one("#mode_select", Select).value = self.current_mode()
-
-    def on_select_changed(self, event: Select.Changed) -> None:
-        if event.select.id != "mode_select" or event.value == self.current_mode():
+    def request_simulation_day(self):
+        """`simulate` command: ask for the day to simulate in the command box."""
+        if self.state == AgentState.TALKING:
+            self.main_log_update(LogType.ERROR, "Agent is in talking state.")
             return
-        if event.value == LIVE_MODE:
-            self.apply_mode(None)
-            return
-
-        day_text = self.query_one("#sim_date", Input).value.strip()
-        if day_text:
-            self.apply_mode(day_text)
-        else:
-            self.main_log_update(
-                LogType.INFO,
-                "Type the day to simulate in the date box and press Enter.",
-            )
-            self.query_one("#sim_date", Input).focus()
-
-    def apply_mode(self, day_text: str | None):
-        """Switch to live trading (None) or to simulating the day in `day_text`."""
         if self.agent_busy():
             self.main_log_update(
-                LogType.ERROR, "Stop the agent before changing the trading mode."
+                LogType.ERROR, "Stop the agent before starting a simulation."
             )
-            self.sync_mode_select()
+            return
+        self.awaiting_simulation_day = True
+        self.simulation_day_input_box()
+        self.main_log_update(
+            LogType.INFO,
+            "Enter the past day to simulate (YYYY-MM-DD, optionally followed by the start "
+            "time HH:MM, default 09:30), or press Enter on an empty line to cancel.",
+        )
+
+    def receive_simulation_day(self, day_text: str):
+        """Answer to the `simulate` prompt: switch to that day and start the agent."""
+        if day_text == "" or day_text == "cancel":
+            self.awaiting_simulation_day = False
+            self.working_input_box()
+            self.main_log_update(LogType.INFO, "Simulation cancelled.")
             return
 
-        if day_text is None:
-            message = self.agent.set_replay(None)
-        else:
-            try:
-                day, start_time = parse_replay_start(day_text)
-            except ValueError as e:
-                self.main_log_update(LogType.ERROR, f"Invalid day to simulate: {e}")
-                self.sync_mode_select()
-                return
-
-            error, warning = check_replay_day(day, datetime.now(MARKET_TZ).date())
-            if error is not None:
-                self.main_log_update(LogType.ERROR, error)
-                self.sync_mode_select()
-                return
-            if warning is not None:
-                self.main_log_update(LogType.WARN, warning)
-            message = self.agent.set_replay(
-                ReplayConfig(day=day, start_time=start_time)
+        try:
+            day, start_time = parse_replay_start(day_text)
+        except ValueError as e:
+            self.main_log_update(
+                LogType.ERROR, f"Invalid day to simulate: {e}. Try again."
             )
+            return
 
+        error, warning = check_replay_day(day, datetime.now(MARKET_TZ).date())
+        if error is not None:
+            self.main_log_update(LogType.ERROR, f"{error} Try again.")
+            return
+        if warning is not None:
+            self.main_log_update(LogType.WARN, warning)
+
+        self.awaiting_simulation_day = False
+        self.working_input_box()
+        self.change_environment(ReplayConfig(day=day, start_time=start_time))
+        self.main_log_update(
+            LogType.INFO,
+            "News, StockTwits, options, analyst and company info tools are off while "
+            "simulating. Run `live` to end the simulation.",
+        )
+        self.main_log_update(LogType.INFO, "Starting simulation")
+        self.agent.portfolio.update_interface()
+        self.active_worker = self.run_agent()
+
+    def end_simulation(self):
+        """`live` command: end the simulation and go back to real trading."""
+        if self.agent.replay is None:
+            self.main_log_update(LogType.ERROR, "Already trading live.")
+            return
+        if self.agent_busy():
+            self.switch_to_live_when_stopped = True
+            self.main_log_update(
+                LogType.INFO,
+                "Ending the simulation. Switching to live trading once the agent stops.",
+            )
+            self.stop_work()
+            return
+        self.change_environment(None)
+
+    def change_environment(self, config: ReplayConfig | None):
+        """Switch to live trading (None) or to simulating `config`. The agent must be stopped."""
+        message = self.agent.set_replay(config)
         # The conversation refers to another day's prices, so it must not carry over.
         self.agent.clear_history()
         self.iterations = (0, 0)
         self.main_log_update(LogType.INFO, message + " Agent context cleared.")
-        if self.agent.replay is not None:
+        if config is None:
             self.main_log_update(
                 LogType.INFO,
-                "News, StockTwits, options, analyst and company info tools are off while simulating.",
+                "Run `start` to trade live, or `simulate` for another day.",
             )
-        self.sync_mode_select()
+        if self.state != AgentState.TALKING:
+            self.state = self.agent.environment.mode
         self.refresh_agent_panel()
 
     def simulated_session_over(self) -> bool:
@@ -309,7 +309,7 @@ class Dashboard(App):
             self.main_log_update(
                 LogType.ERROR,
                 f"The simulated session of {self.agent.replay.day} is over. "
-                "Pick another day to simulate.",
+                "Run `simulate` to pick another day, or `live` to trade live.",
             )
             return True
         return False
@@ -327,7 +327,7 @@ class Dashboard(App):
             LogType.INFO,
             "Talking mode disabled.",
         )
-        self.state = AgentState.WORKING
+        self.state = self.agent.environment.mode
         self.working_input_box()
         self.main_log_update(
             LogType.INFO,
@@ -338,12 +338,12 @@ class Dashboard(App):
         return
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        if event.input.id == "sim_date":
-            self.apply_mode(event.value.strip())
-            return
-
         command = event.value.strip()
         event.input.value = ""
+
+        if self.awaiting_simulation_day:
+            self.receive_simulation_day(command)
+            return
 
         match command:
             case "quit":
@@ -396,6 +396,10 @@ class Dashboard(App):
                 self.print_portfolio()
             case "help":
                 self.display_help()
+            case "simulate":
+                self.request_simulation_day()
+            case "live":
+                self.end_simulation()
             case "talk-on":
                 if self.state == AgentState.TALKING:
                     self.main_log_update(
@@ -450,11 +454,9 @@ class Dashboard(App):
             - `load`: Load portfolio from the same file.
             - `portfolio`: Print total porfolio value with profits and losses.
             - `talk-on`: Enable talking mode.
-
-            Use the selector at the bottom to switch between live trading and a simulation.
-            For a simulation, type a past day (YYYY-MM-DD, optionally followed by HH:MM)
-            in the date box and press Enter. The agent then trades that day on historical
-            data with a simulated clock. Live and simulated portfolios are kept apart.
+            - `simulate`: Ask for a past day, then let the agent trade it on historical
+              data with a simulated clock. Live and simulated portfolios are kept apart.
+            - `live`: End the simulation and go back to live trading.
         """)
         self.main_log_update(LogType.INFO, help_message)
 
@@ -476,12 +478,16 @@ class Dashboard(App):
         if self.active_worker is not None:
             self.active_worker.cancel()
             self.active_worker = None
-        if self.state == AgentState.WORKING:
+        switch_to_live = self.switch_to_live_when_stopped
+        if self.state != AgentState.TALKING and not switch_to_live:
             self.main_log_update(
                 LogType.INFO,
                 "Hint: run `save` if you want to persist the portfolio for the next trading session.",
             )
         self.agent_lock.release()
+        if switch_to_live:
+            self.switch_to_live_when_stopped = False
+            self.call_from_thread(self.change_environment, None)
 
     @work(thread=True, exclusive=False)
     def print_portfolio(self):

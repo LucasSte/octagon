@@ -7,7 +7,6 @@ from openai import OpenAI
 from octagon.agent.tool_dispatch import ToolDispatch
 from octagon.dashboard.log_type import LogType
 from octagon.simulation.replay import (
-    REPLAY_UNAVAILABLE_TOOLS,
     ReplayConfig,
     TradingEnvironment,
     live_environment,
@@ -53,7 +52,7 @@ class TraderAgent:
         self.portfolio = self._new_portfolio()
 
         self.all_tools = []
-        self.dispatcher = ToolDispatch()
+        self.dispatcher = ToolDispatch(self.environment.mode)
         # Tools registered on top of the default ones; kept to rebuild the tool set.
         self.extra_tools: list[ToolDefinition] = []
 
@@ -86,11 +85,11 @@ class TraderAgent:
 
     @property
     def available_tools(self) -> list[dict]:
-        """Tools offered to the model. Live-only data tools are hidden during a simulation."""
+        """Tools offered to the model: those the dispatcher can call in the current mode."""
         return [
             item
             for item in self.all_tools
-            if item["function"]["name"] not in self.dispatcher.excluded_tools
+            if item["function"]["name"] in self.dispatcher.dispatch_dictionary
         ]
 
     def register_tool(self, tool: ToolDefinition):
@@ -115,15 +114,13 @@ class TraderAgent:
     def _rebuild_tools(self):
         """Register the tools again, bound to the current environment."""
         self.all_tools = []
-        self.dispatcher.dispatch_dictionary = {}
+        self.dispatcher.clear()
         if self.use_default_tools:
             for tool in self._default_tools():
                 self._add_tool(tool)
         for tool in self.extra_tools:
             self._add_tool(tool)
-        self.dispatcher.excluded_tools = (
-            set(REPLAY_UNAVAILABLE_TOOLS) if self.environment.is_simulation else set()
-        )
+        self.dispatcher.update_for_mode(self.environment.mode)
 
     def _new_portfolio(self, state: dict | None = None) -> Portfolio:
         portfolio = Portfolio(

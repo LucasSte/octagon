@@ -3,6 +3,7 @@ from datetime import date, datetime, time
 
 import pandas as pd
 
+from octagon.dashboard.agent_state import AgentState
 from octagon.simulation.clock import MARKET_TZ, Clock, RealClock, SimulatedClock
 from octagon.simulation.market_data import (
     MarketData,
@@ -13,6 +14,7 @@ from octagon.tools.utilities.time_management import Memory
 
 # Yahoo keeps 1-minute bars for about this long; older days use coarser bars.
 MINUTE_DATA_DAYS = 29
+
 
 # Tools that only return today's real-world data, which would leak the future during a replay.
 REPLAY_UNAVAILABLE_TOOLS = {
@@ -59,6 +61,11 @@ class TradingEnvironment:
     @property
     def is_simulation(self) -> bool:
         return self.replay is not None
+
+    @property
+    def mode(self) -> AgentState:
+        """WORKING when trading live, SIMULATING when replaying a past day."""
+        return AgentState.SIMULATING if self.is_simulation else AgentState.WORKING
 
 
 def live_environment(

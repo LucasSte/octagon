@@ -50,6 +50,10 @@ python3 octagon_replay.py --date 2026-11-16 --days 5         # a week, with a su
 python3 octagon_replay.py --date 2026-11-20 --dashboard      # one day in the dashboard
 ```
 
+From the dashboard of `octagon_trade.py`, the `simulate` command asks for a past day (`YYYY-MM-DD`, optionally
+followed by a start time `HH:MM`) and runs the agent on it, and `live` ends the simulation and goes back to live trading.
+Live and simulated portfolios are kept apart.
+
 The agent sees a simulated clock that starts at 09:30 New York time. Every tool only returns data that existed
 at that time, `wait` moves the clock forward, and each model response costs the real time the model took to answer
 (or a fixed `--turn-seconds`). Orders fill at the next minute's open, plus optional `--slippage-bps`, and are refused

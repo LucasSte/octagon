@@ -43,7 +43,6 @@ class Dashboard(App):
         # LIVE or SIMULATING (the agent's mode), or TALKING while the user talks to it.
         self.state = self.agent.environment.mode
         self.agent_lock = threading.Lock()
-        self.iterations = (0, 0)
         # True while the command box asks for the day to simulate.
         self.awaiting_simulation_day = False
 
@@ -207,8 +206,6 @@ class Dashboard(App):
         self.query_one("#top_row_right", Static).update(
             Panel(text, title="Agent", border_style="green", expand=True)
         )
-
-    # ---------- live / simulation mode ----------
 
     def can_start(self, what: str) -> bool:
         """

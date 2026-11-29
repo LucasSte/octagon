@@ -45,18 +45,8 @@ it between sessions. Type `help` for all the available commands.
 You can also let the agent trade a past day on historical data, as if it were happening live. In the dashboard, the
 `simulate` command asks for a past day (`YYYY-MM-DD`, optionally followed by a start time `HH:MM`) and runs the agent
 on it, and `start-live` runs it on live data. `stop` ends either one, and must be run before starting the other.
-Live and simulated portfolios are kept apart.
-
-The agent sees a simulated clock that starts at 09:30 New York time by default. Every tool only returns data that
-existed at that time, `wait` moves the clock forward, and each model response costs the real time the model took to
-answer. Orders fill at the next minute's open and are refused outside trading hours. The day ends at the 16:00 close.
-
-Tools that only expose today's data (news, StockTwits, options, analyst ratings and company info) are not offered
-during a simulation. Yahoo keeps 1-minute bars for about 30 days, so older days use coarser bars. Prefer days after
-your model's training cutoff, so it cannot simply remember what happened. Simulations keep their memory in
-`memory_replay.json` (entries from the simulated day onwards are dropped when a day is picked), and `save` and
-`load-simulated` use `portfolio_replay.json`. A simulated portfolio loaded with `load-simulated` is used by the next
-simulation, whatever day it simulates.
+Live and simulated portfolios are kept apart. Tools that only expose today's data (news, StockTwits, options, analyst 
+ratings and company info) are not offered during a simulation. 
 
 ### Adding new tools
 

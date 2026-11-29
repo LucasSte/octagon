@@ -12,6 +12,10 @@ from octagon.dashboard.dashboard import Dashboard
 from octagon.simulation.clock import RealClock
 
 
+def offered_names(agent) -> set[str]:
+    return {tool["function"]["name"] for tool in agent.available_tools}
+
+
 def log_text(app) -> str:
     # The log wraps long lines at the panel's width, which varies between terminals, so
     # join the wrapped pieces and collapse whitespace before searching.
@@ -73,6 +77,8 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(
                 "get_options_chain", self.agent.dispatcher.dispatch_dictionary
             )
+            self.assertNotIn("get_options_chain", offered_names(self.agent))
+            self.assertIn("buy_item", offered_names(self.agent))
             panel = app.query_one("#top_row_right", Static).content
             self.assertIn("2026-11-20 10:15", str(panel.renderable))
             self.assertTrue(self.loop_started.wait(2))
@@ -141,6 +147,7 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(
                 "get_options_chain", self.agent.dispatcher.dispatch_dictionary
             )
+            self.assertIn("get_options_chain", offered_names(self.agent))
             app.stop_work()
             await self.wait_until(pilot, lambda: not app.agent_lock.locked())
 

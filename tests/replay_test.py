@@ -214,8 +214,8 @@ class ReplayTest(unittest.TestCase):
         # Switching the environment alone doesn't change which tools can be called...
         offered = {tool["function"]["name"] for tool in agent.available_tools}
         self.assertFalse(offered & REPLAY_UNAVAILABLE_TOOLS)
-        # ...setting the dispatcher's mode does (the dashboard does both).
-        agent.dispatcher.set_mode(AgentState.LIVE)
+        # ...setting the agent's mode does (the dashboard does both).
+        agent.set_mode(AgentState.LIVE)
         offered = {tool["function"]["name"] for tool in agent.available_tools}
         self.assertTrue(REPLAY_UNAVAILABLE_TOOLS <= offered)
         self.assertTrue(

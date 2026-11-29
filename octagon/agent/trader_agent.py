@@ -5,6 +5,7 @@ from collections.abc import Callable
 from openai import OpenAI
 
 from octagon.agent.tool_dispatch import ToolDispatch
+from octagon.dashboard.agent_state import AgentState
 from octagon.dashboard.log_type import LogType
 from octagon.simulation.replay import (
     LIVE_PORTFOLIO_FILE,
@@ -57,6 +58,8 @@ class TraderAgent:
         self.portfolio = self._new_portfolio()
 
         self.all_tools = []
+        # Descriptions of the tools offered to the model, as of the last `set_mode`.
+        self.available_tools: list[dict] = []
         self.dispatcher = ToolDispatch()
         # Tools registered on top of the default ones; kept to rebuild the tool set.
         self.extra_tools: list[ToolDefinition] = []
@@ -81,7 +84,7 @@ class TraderAgent:
         self.use_loaded_simulated_portfolio = False
 
         self._rebuild_tools()
-        self.dispatcher.set_mode(self.environment.mode)
+        self.set_mode(self.environment.mode)
 
     @property
     def clock(self):
@@ -91,10 +94,15 @@ class TraderAgent:
     def replay(self) -> ReplayConfig | None:
         return self.environment.replay
 
-    @property
-    def available_tools(self) -> list[dict]:
-        """Tools offered to the model: those the dispatcher can call in the current mode."""
-        return [
+    def set_mode(self, mode: AgentState):
+        """
+        Set the operating mode, LIVE or SIMULATING, and update which tools can be called and are
+        offered to the model. Any other mode is ignored. Tools registered afterwards are only
+        available once `set_mode` runs again.
+        """
+        # The dispatcher decides which tools each mode allows; the model is offered those.
+        self.dispatcher.set_mode(mode)
+        self.available_tools = [
             item
             for item in self.all_tools
             if item["function"]["name"] in self.dispatcher.dispatch_dictionary
@@ -122,7 +130,7 @@ class TraderAgent:
     def _rebuild_tools(self):
         """
         Register the tools again, bound to the current environment (replacing the previous ones
-        of the same name). The dispatcher's mode is set separately, with `dispatcher.set_mode`.
+        of the same name). The mode is set separately, with `set_mode`.
         """
         self.all_tools = []
         if self.use_default_tools:

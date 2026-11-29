@@ -37,7 +37,7 @@ class Dashboard(App):
         self.agent.set_tool_status_callback(self.tool_status_update)
         self.agent.set_log_callback(self.main_log_update)
         # Make the tools registered so far, including the reply tool just added, callable.
-        self.agent.dispatcher.set_mode(self.agent.environment.mode)
+        self.agent.set_mode(self.agent.environment.mode)
         self.agent.set_assets_callback(self.update_assets)
         self.agent.set_iterations_callback(self.update_iterations)
         # LIVE or SIMULATING (the agent's mode), or TALKING while the user talks to it.
@@ -315,7 +315,7 @@ class Dashboard(App):
         """Switch to live trading (None) or to simulating `config`. The agent must be stopped."""
         message = self.agent.set_replay(config)
         # Hide or restore the tools that only work with live data.
-        self.agent.dispatcher.set_mode(self.agent.environment.mode)
+        self.agent.set_mode(self.agent.environment.mode)
         # The conversation refers to another day's prices, so it must not carry over.
         self.agent.clear_history()
         self.iterations = (0, 0)

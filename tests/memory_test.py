@@ -2,12 +2,12 @@ import os
 import unittest
 
 from octagon.simulation.clock import RealClock
-from octagon.tools.utilities.time_management import Memory
+from octagon.tools.utilities.time_memory import MemoryTimeTools
 
 
 class TestMemory(unittest.TestCase):
     def setUp(self):
-        self.memory = Memory("memory.json", RealClock())
+        self.memory = MemoryTimeTools("memory.json", RealClock())
 
     def tearDown(self):
         os.remove("memory.json")

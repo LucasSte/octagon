@@ -4,7 +4,7 @@ from datetime import date, datetime, time
 from octagon.dashboard.agent_state import AgentState
 from octagon.simulation.clock import MARKET_TZ, Clock, RealClock, SimulatedClock
 from octagon.tools.market_data.providers import ReplayMarketData
-from octagon.tools.utilities.time_management import Memory
+from octagon.tools.utilities.time_memory import MemoryTimeTools
 
 # Where `save` and `load` keep the live and simulated portfolios.
 LIVE_PORTFOLIO_FILE = "portfolio.json"
@@ -51,7 +51,7 @@ class TradingEnvironment:
     """
 
     clock: Clock
-    memory: Memory
+    memory: MemoryTimeTools
     portfolio_file: str
     replay: ReplayConfig | None = None
     # Optional raw data source for the simulation's market data (defaults to Yahoo).
@@ -83,7 +83,7 @@ def live_environment(
     clock = RealClock()
     return TradingEnvironment(
         clock=clock,
-        memory=Memory(memory_file, clock),
+        memory=MemoryTimeTools(memory_file, clock),
         portfolio_file=portfolio_file,
     )
 
@@ -99,7 +99,7 @@ def replay_environment(config: ReplayConfig, fetch=None) -> TradingEnvironment:
     """
     start, end = session_bounds(config)
     clock = SimulatedClock(start, end, config.turn_seconds)
-    memory = Memory(config.memory_file, clock)
+    memory = MemoryTimeTools(config.memory_file, clock)
     memory.discard_from(
         int(datetime.combine(config.day, time(0, 0), tzinfo=MARKET_TZ).timestamp())
     )

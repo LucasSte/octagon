@@ -31,7 +31,7 @@ from octagon.tools.market_data.providers import (
     YahooMarketData,
     period_start,
 )
-from octagon.tools.utilities.time_management import Memory, wait
+from octagon.tools.utilities.time_memory import MemoryTimeTools
 
 TEST_MEMORY = "memory_replay_test.json"
 
@@ -165,9 +165,10 @@ class ReplayTest(unittest.TestCase):
 
     def test_wait_advances_clock_and_reports_close(self):
         self.clock.reset(at(15, 50), at(16, 0))
-        self.assertEqual(wait(self.clock, 300), "Waited 300")
+        memory = MemoryTimeTools(TEST_MEMORY, self.clock)
+        self.assertEqual(memory.wait(300), "Waited 300")
         self.assertEqual(self.clock.now(), at(15, 55))
-        self.assertIn("market is now closed", wait(self.clock, 600))
+        self.assertIn("market is now closed", memory.wait(600))
         self.assertTrue(self.clock.session_over())
 
     def test_turn_cost(self):
@@ -330,7 +331,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(agent.portfolio.balance, 10000)
 
     def test_memory_from_later_days_is_discarded(self):
-        memory = Memory(TEST_MEMORY, self.clock)
+        memory = MemoryTimeTools(TEST_MEMORY, self.clock)
         self.clock.reset(at(15, 0))
         memory.write("tuesday")
         self.clock.reset(at(15, 0, day=DAY + timedelta(days=1)))

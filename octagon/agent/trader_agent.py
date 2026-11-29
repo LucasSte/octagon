@@ -21,7 +21,6 @@ from octagon.tools.assets.portfolio import Portfolio
 from octagon.tools.market_data.metadata import MarketDataTools
 from octagon.tools.market_data.yahoo import today_date_time
 from octagon.tools.tool_definition import ToolDefinition
-from octagon.tools.utilities.metadata import UtilityTools
 from octagon.tools.utilities.user_interaction import UserInteractionTools
 
 # How many replies in a row without a tool call are tolerated before stopping.
@@ -116,7 +115,7 @@ class TraderAgent:
             AssetsTool(),
             self.portfolio,
             self.market_data,
-            UtilityTools(env.clock, env.memory),
+            env.memory,
             self.news_tool,
         ]
 

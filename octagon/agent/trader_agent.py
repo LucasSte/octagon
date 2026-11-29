@@ -71,8 +71,6 @@ class TraderAgent:
         self.history = []
         self.use_default_tools = default_tools
         self.news_tool = None
-        if self.use_default_tools:
-            self.news_tool = NewsHeadlines(self.client, self.model_name)
 
         # Live and simulated portfolios are kept apart when switching environments.
         self.live_portfolio_state = None
@@ -116,16 +114,20 @@ class TraderAgent:
         self.all_tools += tool.description()
         self.dispatcher.register_dispatch(tool.dispatch_dictionary())
 
-    def _default_tools(self) -> list[ToolDefinition]:
-        env = self.environment
-        return [
-            AnalysisTools(self.market_data),
-            AssetsTool(),
-            self.portfolio,
-            self.market_data,
-            env.memory,
-            self.news_tool,
-        ]
+    def register_default_tools(self):
+        """
+        Register the default tools, bound to the current environment. Called again on every
+        environment switch, replacing the previous ones of the same name.
+        """
+        # Created once, so the log callback registered on it survives environment switches.
+        if self.news_tool is None:
+            self.news_tool = NewsHeadlines(self.client, self.model_name)
+        self._add_tool(AnalysisTools(self.market_data))
+        self._add_tool(AssetsTool())
+        self._add_tool(self.portfolio)
+        self._add_tool(self.market_data)
+        self._add_tool(self.environment.memory)
+        self._add_tool(self.news_tool)
 
     def _rebuild_tools(self):
         """
@@ -134,8 +136,7 @@ class TraderAgent:
         """
         self.all_tools = []
         if self.use_default_tools:
-            for tool in self._default_tools():
-                self._add_tool(tool)
+            self.register_default_tools()
         for tool in self.extra_tools:
             self._add_tool(tool)
 

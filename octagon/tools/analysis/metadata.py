@@ -178,27 +178,6 @@ class AnalysisTools(ToolDefinition):
                     },
                 },
             },
-            {
-                "type": "function",
-                "function": {
-                    "name": "wait",
-                    "description": "Wait a number of second to monitor the market later.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "seconds": {
-                                "type": "number",
-                                "description": "The number of seconds to wait.",
-                            }
-                        },
-                        "required": ["seconds"],
-                    },
-                    "returns": {
-                        "type": "string",
-                        "description": "A message confirming the waited time.",
-                    },
-                },
-            },
         ]
 
     def dispatch_dictionary(self) -> dict[str, Callable]:

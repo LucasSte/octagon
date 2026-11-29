@@ -132,7 +132,6 @@ class Dashboard(App):
 
         # Command box
         self.working_input_box()
-        self.refresh_agent_panel()
 
         self.main_log_update(LogType.INFO, "Welcome to Octagon!")
         self.display_help()
@@ -162,7 +161,6 @@ class Dashboard(App):
         line = Text(message)
         line = (line[:70] + "...") if len(line) > 70 else line
         log.write(line)
-        self.refresh_agent_panel()
 
     def main_log_update(self, log_type: LogType, message: str):
         line = Text()
@@ -201,11 +199,6 @@ class Dashboard(App):
         )
 
     def update_iterations(self, current: int, maximum: int):
-        self.iterations = (current, maximum)
-        self.refresh_agent_panel()
-
-    def refresh_agent_panel(self):
-        current, maximum = self.iterations
         text = f"Iterations: {current}/{maximum}\n"
         if self.agent.replay is None:
             text += "Mode: live"
@@ -318,11 +311,9 @@ class Dashboard(App):
         self.agent.set_mode(self.agent.environment.mode)
         # The conversation refers to another day's prices, so it must not carry over.
         self.agent.clear_history()
-        self.iterations = (0, 0)
         self.main_log_update(LogType.INFO, message + " Agent context cleared.")
         if self.state != AgentState.TALKING:
             self.state = self.agent.environment.mode
-        self.refresh_agent_panel()
 
     def simulated_session_over(self) -> bool:
         if self.agent.replay is not None and self.agent.clock.session_over():

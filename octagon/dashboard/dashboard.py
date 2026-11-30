@@ -467,7 +467,7 @@ class Dashboard(App):
               kept apart.
             - `stop`: End the running live trading or simulation. Run it before starting
               another one with `start-live` or `simulate`.
-            - `restart`: Start agent with existing context.
+            - `restart`: Start agent with existing context, whether simulating or live trading.
             - `save`: Save portfolio state (portfolio.json, or portfolio_replay.json when simulating).
             - `load-real`: Load the live trading portfolio from portfolio.json.
             - `load-simulated`: Load the simulated portfolio from portfolio_replay.json.

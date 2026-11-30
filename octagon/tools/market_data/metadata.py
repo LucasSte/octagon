@@ -28,8 +28,6 @@ class MarketDataTools(ToolDefinition, MarketData):
         self.clock = clock or RealClock()
         self.provider = provider or YahooMarketData()
 
-    # ---------- switching between real trading and simulation ----------
-
     def switch_to_live(self, clock: Clock | None = None):
         """Use the wall clock and live Yahoo data."""
         self.clock = clock or RealClock()
@@ -50,8 +48,6 @@ class MarketDataTools(ToolDefinition, MarketData):
     def is_simulation(self) -> bool:
         return not self.provider.is_live
 
-    # ---------- MarketData interface, served by the active provider ----------
-
     @property
     def is_live(self) -> bool:
         return self.provider.is_live
@@ -69,8 +65,6 @@ class MarketDataTools(ToolDefinition, MarketData):
 
     def financial_statements(self, ticker):
         return self.provider.financial_statements(ticker)
-
-    # ---------- tools ----------
 
     def current_date_time(self):
         return today_date_time(self.clock)

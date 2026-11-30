@@ -40,9 +40,6 @@ class TraderAgent:
         default_tools,
         environment: TradingEnvironment | None = None,
     ):
-        """
-        :param environment: Clock, market data and memory the tools use. Defaults to live trading.
-        """
         self.initial_rounds = rounds
         self.rounds = rounds
         self.initial_prompt = initial_prompt

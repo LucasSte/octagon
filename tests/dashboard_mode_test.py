@@ -32,6 +32,10 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
         self.agent.agent_loop = self.fake_agent_loop
 
     def fake_agent_loop(self, should_stop):
+        # Report the first iteration like the real loop does; the dashboard redraws its Agent
+        # panel then.
+        if self.agent.iterations_callback is not None:
+            self.agent.iterations_callback(1, 1)
         self.loop_started.set()
         for _ in range(500):
             if should_stop():
@@ -79,9 +83,12 @@ class DashboardModeTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertNotIn("get_options_chain", offered_names(self.agent))
             self.assertIn("buy_item", offered_names(self.agent))
-            panel = app.query_one("#top_row_right", Static).content
-            self.assertIn("2026-11-20 10:15", str(panel.renderable))
             self.assertTrue(self.loop_started.wait(2))
+            await pilot.pause()
+            panel = str(app.query_one("#top_row_right", Static).content.renderable)
+            self.assertIn("Iterations: 1/1", panel)
+            self.assertIn("Mode: simulation", panel)
+            self.assertIn("2026-11-20 10:15", panel)
             app.stop_work()
             await self.wait_until(pilot, lambda: not app.agent_lock.locked())
 

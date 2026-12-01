@@ -1,16 +1,76 @@
 from collections.abc import Callable
+from functools import partial
 
+from octagon.simulation.clock import Clock, RealClock, SimulatedClock
+from octagon.tools.market_data.providers import (
+    MarketData,
+    ReplayMarketData,
+    YahooMarketData,
+)
 from octagon.tools.market_data.yahoo import *
 from octagon.tools.tool_definition import ToolDefinition
 
 
-class MarketDataTools(ToolDefinition):
+class MarketDataTools(ToolDefinition, MarketData):
     """
     Tools to provide real time and historical financial data.
+
+    It is also the agent's single source of market data: the analysis tools and the portfolio get
+    this instance injected, and data requests go to the active provider. Switching between real
+    trading and a simulation here therefore switches the data for every tool at once.
     """
 
-    def __init__(self):
-        pass
+    def __init__(self, clock: Clock | None = None, provider: MarketData | None = None):
+        """
+        :param clock: Clock defining "now". Defaults to the wall clock.
+        :param provider: Where data comes from. Defaults to live Yahoo data.
+        """
+        self.clock = clock or RealClock()
+        self.provider = provider or YahooMarketData()
+
+    def switch_to_live(self, clock: Clock | None = None):
+        """Use the wall clock and live Yahoo data."""
+        self.clock = clock or RealClock()
+        self.provider = YahooMarketData()
+
+    def switch_to_simulation(
+        self, clock: SimulatedClock, slippage_bps: float = 0.0, fetch=None
+    ):
+        """
+        Serve historical data as of `clock`'s simulated time, never showing what came after it.
+        :param slippage_bps: Slippage applied to fills, in basis points.
+        :param fetch: Optional raw data source for the replay (defaults to Yahoo).
+        """
+        self.clock = clock
+        self.provider = ReplayMarketData(clock, slippage_bps, fetch)
+
+    @property
+    def is_simulation(self) -> bool:
+        return not self.provider.is_live
+
+    @property
+    def is_live(self) -> bool:
+        return self.provider.is_live
+
+    def last_price(self, ticker: str) -> float:
+        return self.provider.last_price(ticker)
+
+    def execution_price(self, ticker: str, side: str) -> float:
+        return self.provider.execution_price(ticker, side)
+
+    def history(self, ticker, start=None, end=None, period=None, interval="1d"):
+        return self.provider.history(
+            ticker, start=start, end=end, period=period, interval=interval
+        )
+
+    def financial_statements(self, ticker):
+        return self.provider.financial_statements(ticker)
+
+    def current_date_time(self):
+        return today_date_time(self.clock)
+
+    def historical_data(self, ticker, start, end, interval):
+        return formatted_historical_data(self, self.clock, ticker, start, end, interval)
 
     def description(self) -> list[dict]:
         return [
@@ -244,13 +304,18 @@ class MarketDataTools(ToolDefinition):
 
     def dispatch_dictionary(self) -> dict[str, Callable]:
         return {
-            "formatted_price": formatted_price,
-            "today_date_time": today_date_time,
-            "formatted_historical_data": formatted_historical_data,
-            "formatted_intraday_data": formatted_intraday_data,
+            # Bound to this object, not to a provider, so they follow mode switches.
+            "formatted_price": partial(formatted_price, self),
+            "today_date_time": self.current_date_time,
+            "formatted_historical_data": self.historical_data,
+            "formatted_intraday_data": partial(formatted_intraday_data, self),
             "get_formatted_company_info": get_formatted_company_info,
-            "get_formatted_financials_for_past_three_years": get_formatted_financials_for_past_three_years,
-            "get_formatted_financials_for_past_three_quarters": get_formatted_financials_for_past_three_quarters,
+            "get_formatted_financials_for_past_three_years": partial(
+                get_formatted_financials_for_past_three_years, self
+            ),
+            "get_formatted_financials_for_past_three_quarters": partial(
+                get_formatted_financials_for_past_three_quarters, self
+            ),
             "get_options_chain": get_options_chain,
             "get_options_activity_simple_threshold_clusters": get_options_activity_simple_threshold_clusters,
             "get_formatted_analyst_data": get_formatted_analyst_data,

@@ -1,7 +1,12 @@
 import pandas as pd
 import statsmodels.api as sm
-import yfinance as yf
 from pandas_datareader import data as pdr
+
+from octagon.simulation.clock import Clock
+from octagon.tools.market_data.providers import MarketData
+
+# Approximate delay before Ken French publishes factor returns; only used in simulations.
+FACTOR_PUBLICATION_LAG = pd.DateOffset(months=1)
 
 
 def fetch_ff_factors(
@@ -73,12 +78,14 @@ def fetch_ff_factors(
 
 
 def fetch_stock_returns(
-    ticker: str, start: str, end: str | None = None, frequency: str = "monthly"
+    market_data: MarketData,
+    ticker: str,
+    start: str,
+    end: str | None = None,
+    frequency: str = "monthly",
 ) -> pd.Series:
     price = (
-        yf.download(ticker, start=start, end=end, auto_adjust=True, progress=False)[
-            "Close"
-        ]
+        market_data.history(ticker, start=start, end=end, interval="1d")["Close"]
         .dropna()
         .squeeze()
     )
@@ -150,9 +157,11 @@ def run_ff_regression(
     return model, merged
 
 
-def fama_french_factor(ticker, model, frequency):
+def fama_french_factor(market_data: MarketData, clock: Clock, ticker, model, frequency):
     """
     Returns a table containing the results of the fama french factor calculation
+    :param market_data: Provider of price history
+    :param clock: Clock defining "now"
     :param ticker: Ticker
     :param model: 3factor or 5factor
     :param frequency: monthly or daily
@@ -167,15 +176,20 @@ def fama_french_factor(ticker, model, frequency):
     else:
         return f"Invalid frequency: {frequency}"
 
-    fetch_start = (
-        pd.Timestamp.today() - pd.DateOffset(years=fetch_years_back)
-    ).strftime("%Y-%m-%d")
+    now = pd.Timestamp(clock.now()).tz_localize(None)
+    fetch_start = (now - pd.DateOffset(years=fetch_years_back)).strftime("%Y-%m-%d")
 
     if model != "3factor" and model != "5factor":
         return f"Invalid model: {model}"
 
     factors = fetch_ff_factors(model=model, frequency=frequency, start=fetch_start)
-    stock_returns = fetch_stock_returns(ticker, start=fetch_start, frequency=frequency)
+    if not market_data.is_live:
+        # The factor file is downloaded as it is today, but Ken French publishes factor returns
+        # with roughly a month of delay: drop what wasn't published yet at the simulated time.
+        factors = factors[factors.index <= now - FACTOR_PUBLICATION_LAG]
+    stock_returns = fetch_stock_returns(
+        market_data, ticker, start=fetch_start, frequency=frequency
+    )
     if (frequency == "daily" and len(stock_returns) < fetch_years_back * 240) or (
         frequency == "monthly" and len(stock_returns) < fetch_years_back * 12
     ):

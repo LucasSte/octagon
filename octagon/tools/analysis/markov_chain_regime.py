@@ -1,7 +1,8 @@
 import numpy as np
 import pandas as pd
-import yfinance as yf
 from hmmlearn.hmm import GaussianHMM
+
+from octagon.tools.market_data.providers import MarketData
 
 
 def fit_hmm(
@@ -99,7 +100,7 @@ def backtest(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def markov_chain_regime(ticker, states):
+def markov_chain_regime(market_data: MarketData, ticker, states):
     # if interval not in {'1d', '60m'}:
     #     return f'Invalid interval: {interval}'
 
@@ -112,9 +113,7 @@ def markov_chain_regime(ticker, states):
     #     period = '180d'
 
     price = (
-        yf.download(
-            ticker, period="800d", interval="1d", auto_adjust=True, progress=False
-        )["Close"]
+        market_data.history(ticker, period="800d", interval="1d")["Close"]
         .dropna()
         .squeeze()
     )

@@ -1,7 +1,8 @@
 import numpy as np
 import pandas as pd
-import yfinance as yf
 from pykalman import KalmanFilter
+
+from octagon.tools.market_data.providers import MarketData
 
 
 def fit_local_level_em(price, n_iter: int = 20, em_vars=None):
@@ -105,9 +106,10 @@ def backtest(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def kalman_fair_value(ticker, period, interval, method):
+def kalman_fair_value(market_data: MarketData, ticker, period, interval, method):
     """
     Calculates the Kalman fair value, using either a trend or a linear model with EM-estimated parameters.
+    :param market_data: Provider of price history
     :param ticker: Ticker
     :param period: 5d, 6d, 7d, 8d, 9d or 10d
     :param interval: 1d, 60m, 30m, 15m
@@ -120,9 +122,7 @@ def kalman_fair_value(ticker, period, interval, method):
     if period not in {"5d", "6d", "7d", "8d", "9d", "10d"}:
         return f"Invalid period: {period}"
 
-    data = yf.download(
-        ticker, period=period, interval=interval, auto_adjust=True, progress=False
-    )["Close"]
+    data = market_data.history(ticker, period=period, interval=interval)["Close"]
     data = data.dropna().squeeze()
 
     formatted_response = ""

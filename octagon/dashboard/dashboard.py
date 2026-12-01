@@ -1,6 +1,6 @@
 import textwrap
 import threading
-from enum import Enum
+from datetime import datetime
 
 from rich.panel import Panel
 from rich.text import Text
@@ -11,12 +11,14 @@ from textual.widgets import Input, RichLog, Static
 from textual.worker import get_current_worker
 
 from octagon.agent.trader_agent import TraderAgent
+from octagon.dashboard.agent_state import AgentState
 from octagon.dashboard.log_type import LogType
-
-
-class AgentState(Enum):
-    TALKING = 1
-    WORKING = 2
+from octagon.simulation.clock import MARKET_TZ
+from octagon.simulation.replay import (
+    ReplayConfig,
+    check_replay_day,
+    parse_replay_start,
+)
 
 
 class Dashboard(App):
@@ -34,10 +36,15 @@ class Dashboard(App):
 
         self.agent.set_tool_status_callback(self.tool_status_update)
         self.agent.set_log_callback(self.main_log_update)
+        # Make the tools registered so far, including the reply tool just added, callable.
+        self.agent.set_mode(self.agent.environment.mode)
         self.agent.set_assets_callback(self.update_assets)
         self.agent.set_iterations_callback(self.update_iterations)
-        self.state = AgentState.WORKING
+        # LIVE or SIMULATING (the agent's mode), or TALKING while the user talks to it.
+        self.state = self.agent.environment.mode
         self.agent_lock = threading.Lock()
+        # True while the command box asks for the day to simulate.
+        self.awaiting_simulation_day = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="root"):
@@ -129,7 +136,7 @@ class Dashboard(App):
         self.display_help()
         self.main_log_update(
             LogType.INFO,
-            "Run `load` to load a previously saved portfolio for this session.",
+            "Run `load-real` or `load-simulated` to load a previously saved portfolio.",
         )
 
     def working_input_box(self):
@@ -137,6 +144,16 @@ class Dashboard(App):
         command_box.styles.height = 3
         command_box.styles.border = ("round", "yellow")
         command_box.border_title = "Agent command input"
+        command_box.placeholder = "Enter a command and press Enter..."
+
+    def simulation_day_input_box(self):
+        command_box = self.query_one("#command", Input)
+        command_box.styles.height = 3
+        command_box.styles.border = ("round", "magenta")
+        command_box.border_title = "Day to simulate (New York time)"
+        command_box.placeholder = (
+            "YYYY-MM-DD or YYYY-MM-DD HH:MM, then Enter. Leave empty to cancel."
+        )
 
     def tool_status_update(self, message: str):
         log = self.query_one("#top_row_left", RichLog)
@@ -181,14 +198,129 @@ class Dashboard(App):
         )
 
     def update_iterations(self, current: int, maximum: int):
+        text = f"Iterations: {current}/{maximum}\n"
+        if self.agent.replay is None:
+            text += "Mode: live"
+        else:
+            text += f"Mode: simulation\n{self.agent.clock.now():%Y-%m-%d %H:%M}"
         self.query_one("#top_row_right", Static).update(
-            Panel(
-                f"Iterations: {current}/{maximum}",
-                title="Agent",
-                border_style="green",
-                expand=True,
-            )
+            Panel(text, title="Agent", border_style="green", expand=True)
         )
+
+    def can_start(self, what: str) -> bool:
+        """
+        Whether a new session can start: only at startup or after the previous one stopped.
+        Logs an error otherwise. `what` names the session, e.g. "a simulation".
+        """
+        if self.state == AgentState.TALKING:
+            self.main_log_update(LogType.ERROR, "Agent is in talking state.")
+            return False
+        if self.active_worker is not None:
+            self.main_log_update(
+                LogType.ERROR,
+                f"The agent is running. Run `stop` before starting {what}.",
+            )
+            return False
+        if self.agent_lock.locked():
+            self.main_log_update(
+                LogType.ERROR,
+                f"The agent is still stopping. Wait for 'Agent stopped' before starting {what}.",
+            )
+            return False
+        return True
+
+    def request_simulation_day(self):
+        """`simulate` command: ask for the day to simulate in the command box."""
+        if not self.can_start("a simulation"):
+            return
+        self.awaiting_simulation_day = True
+        self.simulation_day_input_box()
+        self.main_log_update(
+            LogType.INFO,
+            "Enter the past day to simulate (YYYY-MM-DD, optionally followed by the start "
+            "time HH:MM, default 09:30), or press Enter on an empty line to cancel.",
+        )
+
+    def receive_simulation_day(self, day_text: str):
+        """Answer to the `simulate` prompt: switch to that day and start the agent."""
+        if day_text == "" or day_text == "cancel":
+            self.awaiting_simulation_day = False
+            self.working_input_box()
+            self.main_log_update(LogType.INFO, "Simulation cancelled.")
+            return
+
+        try:
+            day, start_time = parse_replay_start(day_text)
+        except ValueError as e:
+            self.main_log_update(
+                LogType.ERROR, f"Invalid day to simulate: {e}. Try again."
+            )
+            return
+
+        error, warning = check_replay_day(day, datetime.now(MARKET_TZ).date())
+        if error is not None:
+            self.main_log_update(LogType.ERROR, f"{error} Try again.")
+            return
+        if warning is not None:
+            self.main_log_update(LogType.WARN, warning)
+
+        self.awaiting_simulation_day = False
+        self.working_input_box()
+        self.change_environment(ReplayConfig(day=day, start_time=start_time))
+        self.main_log_update(
+            LogType.INFO,
+            "News, StockTwits, options, analyst and company info tools are off while "
+            "simulating. Run `stop` to end the simulation.",
+        )
+        self.main_log_update(LogType.INFO, "Starting simulation")
+        self.agent.portfolio.update_interface()
+        self.active_worker = self.run_agent()
+
+    def start_live_trading(self):
+        """`start-live` command: start trading live, leaving the simulation if there was one."""
+        if not self.can_start("live trading"):
+            return
+        if self.agent.replay is not None:
+            self.change_environment(None)
+        else:
+            self.agent.clear_history()
+        self.main_log_update(LogType.INFO, "Starting live trading")
+        self.agent.portfolio.update_interface()
+        self.active_worker = self.run_agent()
+
+    def stop_session(self):
+        """`stop` command: end the running simulation or live trading."""
+        if self.active_worker is None:
+            self.main_log_update(LogType.ERROR, "The agent is not running.")
+            return
+        if self.agent.replay is not None:
+            self.main_log_update(
+                LogType.INFO, f"Ending the simulation of {self.agent.replay.day}."
+            )
+        else:
+            self.main_log_update(LogType.INFO, "Ending live trading.")
+        self.stop_work()
+
+    def change_environment(self, config: ReplayConfig | None):
+        """Switch to live trading (None) or to simulating `config`. The agent must be stopped."""
+        message = self.agent.set_replay(config)
+        # Hide or restore the tools that only work with live data.
+        self.agent.set_mode(self.agent.environment.mode)
+        # The conversation refers to another day's prices, so it must not carry over.
+        self.agent.clear_history()
+        self.main_log_update(LogType.INFO, message + " Agent context cleared.")
+        if self.state != AgentState.TALKING:
+            self.state = self.agent.environment.mode
+
+    def simulated_session_over(self) -> bool:
+        if self.agent.replay is not None and self.agent.clock.session_over():
+            self.main_log_update(
+                LogType.ERROR,
+                f"The simulated session of {self.agent.replay.day} is over. "
+                "Run `simulate` to pick another day, or `start-live` to trade live.",
+            )
+            return True
+        return False
 
     def talk_to_agent(self, message):
         if self.agent_lock.locked():
@@ -203,7 +335,7 @@ class Dashboard(App):
             LogType.INFO,
             "Talking mode disabled.",
         )
-        self.state = AgentState.WORKING
+        self.state = self.agent.environment.mode
         self.working_input_box()
         self.main_log_update(
             LogType.INFO,
@@ -217,6 +349,10 @@ class Dashboard(App):
         command = event.value.strip()
         event.input.value = ""
 
+        if self.awaiting_simulation_day:
+            self.receive_simulation_day(command)
+            return
+
         match command:
             case "quit":
                 if self.agent_lock.locked():
@@ -226,18 +362,10 @@ class Dashboard(App):
                     return
                 self.stop_work()
                 self.exit()
-            case "start":
-                if self.state == AgentState.TALKING:
-                    self.main_log_update(LogType.ERROR, "Agent is in talking state.")
-                elif self.active_worker is None and not self.agent_lock.locked():
-                    self.main_log_update(LogType.INFO, "Starting agent")
-                    self.agent.clear_history()
-                    self.agent.portfolio.update_interface()
-                    self.active_worker = self.run_agent()
-                else:
-                    self.main_log_update(LogType.ERROR, "Agent is already running")
+            case "start-live":
+                self.start_live_trading()
             case "stop":
-                self.stop_work()
+                self.stop_session()
             case "save":
                 if self.active_worker is not None:
                     self.main_log_update(
@@ -246,24 +374,20 @@ class Dashboard(App):
                 else:
                     self.agent.portfolio.save()
                     self.main_log_update(
-                        LogType.INFO, "Successfully saved portfolio in portfolio.json"
+                        LogType.INFO,
+                        f"Successfully saved portfolio in {self.agent.portfolio.file_path}",
                     )
-            case "load":
-                if self.active_worker is not None:
-                    self.main_log_update(
-                        LogType.ERROR, "Cannot load portfolio while agent is running"
-                    )
-                else:
-                    self.agent.portfolio.load()
-                    self.agent.portfolio.update_interface()
-                    self.main_log_update(
-                        LogType.INFO, "Successfully loaded portfolio.json"
-                    )
+            case "load-real":
+                self.load_portfolio(simulated=False)
+            case "load-simulated":
+                self.load_portfolio(simulated=True)
             case "portfolio":
                 self.main_log_update(LogType.INFO, "Calculating portfolio value ...")
                 self.print_portfolio()
             case "help":
                 self.display_help()
+            case "simulate":
+                self.request_simulation_day()
             case "talk-on":
                 if self.state == AgentState.TALKING:
                     self.main_log_update(
@@ -289,6 +413,8 @@ class Dashboard(App):
             case "restart":
                 if self.state == AgentState.TALKING:
                     self.main_log_update(LogType.ERROR, "Agent is in talking state.")
+                elif self.simulated_session_over():
+                    pass
                 elif self.active_worker is None and not self.agent_lock.locked():
                     self.restart_agent()
                 else:
@@ -298,6 +424,32 @@ class Dashboard(App):
                     self.talk_to_agent(command)
                 else:
                     self.main_log_update(LogType.ERROR, f"Unknown command: {command}")
+
+    def load_portfolio(self, simulated: bool):
+        """`load-real` / `load-simulated`: load the live or the simulated portfolio from its file."""
+        kind = "simulated" if simulated else "real"
+        if self.active_worker is not None or self.agent_lock.locked():
+            self.main_log_update(
+                LogType.ERROR,
+                f"Cannot load the {kind} portfolio while agent is running",
+            )
+            return
+        try:
+            path = self.agent.load_portfolio(simulated)
+        except FileNotFoundError as e:
+            self.main_log_update(
+                LogType.ERROR, f"No saved {kind} portfolio found ({e.filename})."
+            )
+            return
+
+        message = f"Successfully loaded the {kind} portfolio from {path}."
+        if simulated and self.agent.replay is None:
+            message += " It will be used by the next simulation."
+        elif simulated:
+            message += " It will also be used by the next simulation."
+        elif self.agent.replay is not None:
+            message += " It will be used when you run `start-live`."
+        self.main_log_update(LogType.INFO, message)
 
     def restart_agent(self):
         self.main_log_update(LogType.INFO, "Restarting agent")
@@ -309,11 +461,17 @@ class Dashboard(App):
             Available commands:
             - `help`: Show available commands.
             - `quit`: Stop agent and exit interface.
-            - `start`: Clear context and start trader agent.
-            - `restart`: Start agent with existing context.
-            - `stop`: Stop agent.
-            - `save`: Save portfolio state in portfolio.json.
-            - `load`: Load portfolio from portfolio.json.
+            - `start-live`: Clear context and start trading live.
+            - `simulate`: Ask for a past day, then clear context and let the agent trade it
+              on historical data with a simulated clock. Live and simulated portfolios are
+              kept apart.
+            - `stop`: End the running live trading or simulation. Run it before starting
+              another one with `start-live` or `simulate`.
+            - `restart`: Start agent with existing context, whether simulating or live trading.
+            - `save`: Save portfolio state (portfolio.json, or portfolio_replay.json when simulating).
+            - `load-real`: Load the live trading portfolio from portfolio.json.
+            - `load-simulated`: Load the simulated portfolio from portfolio_replay.json.
+              The next simulation uses it, whatever day it simulates.
             - `portfolio`: Print total porfolio value with profits and losses.
             - `talk-on`: Enable talking mode.
         """)
@@ -337,7 +495,7 @@ class Dashboard(App):
         if self.active_worker is not None:
             self.active_worker.cancel()
             self.active_worker = None
-        if self.state == AgentState.WORKING:
+        if self.state != AgentState.TALKING:
             self.main_log_update(
                 LogType.INFO,
                 "Hint: run `save` if you want to persist the portfolio for the next trading session.",

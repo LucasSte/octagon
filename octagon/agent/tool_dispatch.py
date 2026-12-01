@@ -2,19 +2,47 @@ import inspect
 import json
 from collections.abc import Callable
 
+from octagon.dashboard.agent_state import AgentState
 from octagon.dashboard.log_type import LogType
+from octagon.simulation.replay import REPLAY_UNAVAILABLE_TOOLS
 from octagon.tools.assets.available_assets import available_assets
 
 
 class ToolDispatch:
     def __init__(self):
-        self.dispatch_dictionary = {}
+        # Every registered tool, whatever the mode. Registering a name again replaces it.
+        self.registered_tools: dict[str, Callable] = {}
+        # The registered tools that can be called in the current mode, as of the last `set_mode`.
+        self.dispatch_dictionary: dict[str, Callable] = {}
+        self.mode = AgentState.LIVE
 
         self.log_callback: Callable[[LogType, str], None] | None = None
         self.tool_status_callback: Callable[[str], None] | None = None
 
     def register_dispatch(self, new_dispatch: dict):
-        self.dispatch_dictionary = self.dispatch_dictionary | new_dispatch
+        self.registered_tools = self.registered_tools | new_dispatch
+
+    def set_mode(self, mode: AgentState):
+        """
+        Set the operating mode, LIVE or SIMULATING, and recalculate the dispatch dictionary from
+        the registered tools. Any other mode is ignored.
+
+        Tools registered afterwards can only be called once `set_mode` runs again.
+        """
+        unavailable_tools = {
+            AgentState.LIVE: set(),
+            # Tools that only return today's real-world data would leak the future.
+            AgentState.SIMULATING: REPLAY_UNAVAILABLE_TOOLS,
+        }
+        if mode not in unavailable_tools:
+            return
+
+        self.mode = mode
+        self.dispatch_dictionary = {
+            name: function
+            for name, function in self.registered_tools.items()
+            if name not in unavailable_tools[mode]
+        }
 
     def set_log_callback(self, callback: Callable[[LogType, str], None]):
         self.log_callback = callback

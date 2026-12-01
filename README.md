@@ -37,8 +37,16 @@ Since models do not have infinite context window, you also define in [octagon_tr
 number of iterations the agent runs for. Before finishing, it writes down session summary in `memory.json` 
 and loads it again for the next session.
 
-Use `save` and `load` to save and restore the trading portfolio between sessions, and type `help` for all the
-available commands.
+Use `save` to save the trading portfolio, and `load-real` (live trading) or `load-simulated` (simulations) to restore
+it between sessions. Type `help` for all the available commands.
+
+### Simulating past days
+
+You can also let the agent trade a past day on historical data, as if it were happening live. In the dashboard, the
+`simulate` command asks for a past day (`YYYY-MM-DD`, optionally followed by a start time `HH:MM`) and runs the agent
+on it, and `start-live` runs it on live data. `stop` ends either one, and must be run before starting the other.
+Live and simulated portfolios are kept apart. Tools that only expose today's data (news, StockTwits, options, analyst 
+ratings and company info) are not offered during a simulation. 
 
 ### Adding new tools
 
@@ -152,7 +160,6 @@ not necessarily in this order.
 
 * Connect to real trading venues. One option might be connecting to blockchains, like Solana or Hyperliquid, which 
   allows the agent to trade 24/7.
-* Simulate trading with historical data.
 
 Feature requests and bug fixes are welcomed! If you want anything else not in this list, or if you've found a bug, 
 please file an issue. Also, open an issue if you want any of these backlog items prioritized.

@@ -29,6 +29,7 @@ available_assets = {
     "AAAU": Asset("Goldman Sachs Physical Gold ETF", "AAAU"),
     "LMT": Asset("Lockheed Martin Corporation", "LMT"),
     "MNST": Asset("Monster Beverage Corporation", "MNST"),
+    "ANT": Asset("Anthropic, PBC", "ANT"),
 }
 
 

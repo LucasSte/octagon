@@ -17,7 +17,7 @@ if __name__ == "__main__":
     rounds. Unless there is a market downturn, stick to the targets.
 
     Besides monitoring the assets you've purchased, be open to new opportunities in the basket of
-    available assets, so check them during the day as well.
+    available assets, so check them during the day as well. Do not be biased towards few companies.
 
     You can fetch curated news about each traded company. News might hint on future stock performance.
     """

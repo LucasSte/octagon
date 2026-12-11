@@ -30,6 +30,8 @@ available_assets = {
     "LMT": Asset("Lockheed Martin Corporation", "LMT"),
     "MNST": Asset("Monster Beverage Corporation", "MNST"),
     "ANT": Asset("Anthropic, PBC", "ANT"),
+    "META": Asset("Meta Platforms, Inc.", "META"),
+    "NFLX": Asset("Netflix, Inc.", "NFLX"),
 }
 
 

@@ -32,6 +32,7 @@ available_assets = {
     "ANT": Asset("Anthropic, PBC", "ANT"),
     "META": Asset("Meta Platforms, Inc.", "META"),
     "NFLX": Asset("Netflix, Inc.", "NFLX"),
+    "QQQ": Asset("Invesco QQQ Trust", "QQQ"),
 }
 
 

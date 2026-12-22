@@ -134,7 +134,7 @@ def get_formatted_company_info(ticker):
     #     Description: {c_info['description']}
     formatted = f"""
     Information for {ticker}:
-    
+
     Name: {c_info["name"]}
     Sector: {c_info["sector"]}
     Industry: {c_info["industry"]}
@@ -152,7 +152,7 @@ def get_formatted_company_info(ticker):
 
 def get_formatted_financials_for_past_three_years(market_data: MarketData, symbol):
     """
-    Returns total revenue, gross profit, net income, ebitda, total assets, and free cash flow for the past three years
+    Returns operating revenue, gross profit, net income, ebit, total assets, and free cash flow for the past three years
     """
     # Try the pandas version too <===
     return build_financials_table(
@@ -162,7 +162,7 @@ def get_formatted_financials_for_past_three_years(market_data: MarketData, symbo
 
 def get_formatted_financials_for_past_three_quarters(market_data: MarketData, symbol):
     """
-    Returns total revenue, gross profit, net income, ebitda, total assets, and free cash flow for the past three quarters
+    Returns operating revenue, gross profit, net income, ebit, total assets, and free cash flow for the past three quarters
     """
     # Try the pandas version too <===
     return build_financials_table(

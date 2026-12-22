@@ -208,7 +208,7 @@ class MarketDataTools(ToolDefinition, MarketData):
                     },
                     "returns": {
                         "type": "string",
-                        "description": "Formatted financial data including total revenue, gross profit, net income, EBITDA, total assets, and free cash flow for the past three years",
+                        "description": "Formatted financial data including operating revenue, gross profit, net income, EBIT, total assets, and free cash flow for the past three years",
                     },
                 },
             },
@@ -229,7 +229,7 @@ class MarketDataTools(ToolDefinition, MarketData):
                     },
                     "returns": {
                         "type": "string",
-                        "description": "Formatted financial data including total revenue, gross profit, net income, EBITDA, total assets, and free cash flow for the past three quarters",
+                        "description": "Formatted financial data including operating revenue, gross profit, net income, EBIT, total assets, and free cash flow for the past three quarters",
                     },
                 },
             },

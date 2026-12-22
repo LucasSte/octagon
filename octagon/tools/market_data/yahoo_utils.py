@@ -137,20 +137,20 @@ def build_financials_table(
     cash_flow = financials[cash_flow_key]
 
     header = "|----------------|"
-    revenue_row = "| Total Revenue  |"
+    revenue_row = "| Operating Revenue  |"
     profit_row = "| Gross Profit   |"
     income_row = "| Net Income     |"
-    ebitda_row = "| EBITDA         |"
+    ebit_row = "| EBIT         |"
     assets_row = "| Total Assets   |"
     flow_row = "| Free Cash Flow |"
 
     if min(len(income.columns), len(balance.columns), len(cash_flow.columns)) < 3:
         return f"Not enough published financial statements for {symbol}"
 
-    total_revenue = income.loc["Total Revenue"]
+    total_revenue = income.loc["Operating Revenue"]
     gross_profit = income.loc["Gross Profit"]
     net_income = income.loc["Net Income"]
-    ebitda = income.loc["EBITDA"]
+    ebit = income.loc["EBIT"]
     total_assets = balance.loc["Total Assets"]
     free_cash_flow = cash_flow.loc["Free Cash Flow"]
 
@@ -159,18 +159,18 @@ def build_financials_table(
         revenue_row += f" {total_revenue.iloc[i]:e} |"
         profit_row += f" {gross_profit.iloc[i]:e} |"
         income_row += f" {net_income.iloc[i]:e} |"
-        ebitda_row += f" {ebitda.iloc[i]:e} |"
+        ebit_row += f" {ebit.iloc[i]:e} |"
         assets_row += f" {total_assets.iloc[i]:e} |"
         flow_row += f" {free_cash_flow.iloc[i]:e} |"
 
     header += "\n"
     revenue_row += "\n"
     income_row += "\n"
-    ebitda_row += "\n"
+    ebit_row += "\n"
     assets_row += "\n"
     flow_row += "\n"
 
-    full_table = header + revenue_row + income_row + ebitda_row + assets_row + flow_row
+    full_table = header + revenue_row + income_row + ebit_row + assets_row + flow_row
 
     return full_table
 
@@ -184,10 +184,10 @@ def build_financials_table_with_pandas(
     balance = financials[balance_key]
     cash_flow = financials[cash_flow_key]
 
-    total_revenue = income.loc["Total Revenue"]
+    total_revenue = income.loc["Operating Revenue"]
     gross_profit = income.loc["Gross Profit"]
     net_income = income.loc["Net Income"]
-    ebitda = income.loc["EBITDA"]
+    ebit = income.loc["EBIT"]
     total_assets = balance.loc["Total Assets"]
     free_cash_flow = cash_flow.loc["Free Cash Flow"]
 
@@ -195,10 +195,10 @@ def build_financials_table_with_pandas(
     dates = [income.keys()[i].strftime("%Y-%m-%d") for i in range(3)]
 
     data = {
-        "Total Revenue": [total_revenue.iloc[i] for i in range(3)],
+        "Operating Revenue": [total_revenue.iloc[i] for i in range(3)],
         "Gross Profit": [gross_profit.iloc[i] for i in range(3)],
         "Net Income": [net_income.iloc[i] for i in range(3)],
-        "EBITDA": [ebitda.iloc[i] for i in range(3)],
+        "EBIT": [ebit.iloc[i] for i in range(3)],
         "Total Assets": [total_assets.iloc[i] for i in range(3)],
         "Free Cash Flow": [free_cash_flow.iloc[i] for i in range(3)],
     }
